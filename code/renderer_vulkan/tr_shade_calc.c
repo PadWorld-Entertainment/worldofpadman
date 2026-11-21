@@ -1207,3 +1207,114 @@ static void RB_CalcDiffuseColor_scalar(unsigned char *colors) {
 void RB_CalcDiffuseColor(unsigned char *colors) {
 	RB_CalcDiffuseColor_scalar(colors);
 }
+
+/*
+==================
+R_CalcTessTangents
+
+Computes smoothed object-space tangent vectors with bitangent handedness in .w
+for the current tessellator geometry.
+==================
+*/
+void R_CalcTessTangents(void) {
+	static vec3_t sdir[SHADER_MAX_VERTEXES];
+	static vec3_t tdir[SHADER_MAX_VERTEXES];
+	int i;
+
+	if (tess.numVertexes <= 0) {
+		return;
+	}
+
+	Com_Memset(sdir, 0, tess.numVertexes * sizeof(sdir[0]));
+	Com_Memset(tdir, 0, tess.numVertexes * sizeof(tdir[0]));
+
+	for (i = 0; i + 2 < tess.numIndexes; i += 3) {
+		const int i0 = tess.indexes[i + 0];
+		const int i1 = tess.indexes[i + 1];
+		const int i2 = tess.indexes[i + 2];
+		const float *v0 = tess.xyz[i0];
+		const float *v1 = tess.xyz[i1];
+		const float *v2 = tess.xyz[i2];
+		const float *w0 = tess.texCoords[0][i0];
+		const float *w1 = tess.texCoords[0][i1];
+		const float *w2 = tess.texCoords[0][i2];
+
+		const float x1 = v1[0] - v0[0];
+		const float x2 = v2[0] - v0[0];
+		const float y1 = v1[1] - v0[1];
+		const float y2 = v2[1] - v0[1];
+		const float z1 = v1[2] - v0[2];
+		const float z2 = v2[2] - v0[2];
+
+		const float s1 = w1[0] - w0[0];
+		const float s2 = w2[0] - w0[0];
+		const float t1 = w1[1] - w0[1];
+		const float t2 = w2[1] - w0[1];
+
+		const float area = s1 * t2 - s2 * t1;
+		if (fabsf(area) > 1e-8f) {
+			const float r = 1.0f / area;
+			vec3_t sd, td;
+
+			VectorSet(sd, (t2 * x1 - t1 * x2) * r, (t2 * y1 - t1 * y2) * r, (t2 * z1 - t1 * z2) * r);
+			VectorSet(td, (s1 * x2 - s2 * x1) * r, (s1 * y2 - s2 * y1) * r, (s1 * z2 - s2 * z1) * r);
+
+			VectorAdd(sdir[i0], sd, sdir[i0]);
+			VectorAdd(sdir[i1], sd, sdir[i1]);
+			VectorAdd(sdir[i2], sd, sdir[i2]);
+
+			VectorAdd(tdir[i0], td, tdir[i0]);
+			VectorAdd(tdir[i1], td, tdir[i1]);
+			VectorAdd(tdir[i2], td, tdir[i2]);
+		}
+	}
+
+	for (i = 0; i < tess.numVertexes; i++) {
+		const float *n = tess.normal[i];
+		vec3_t t, nxt;
+		float ndott;
+
+		ndott = DotProduct(n, sdir[i]);
+		VectorMA(sdir[i], -ndott, n, t);
+		if (VectorNormalize(t) == 0.0f) {
+			if (fabsf(n[0]) < 0.9f) {
+				VectorSet(t, 1.0f, 0.0f, 0.0f);
+			} else {
+				VectorSet(t, 0.0f, 1.0f, 0.0f);
+			}
+			ndott = DotProduct(n, t);
+			VectorMA(t, -ndott, n, t);
+			VectorNormalize(t);
+		}
+		CrossProduct(n, t, nxt);
+		tess.tangent[i][0] = t[0];
+		tess.tangent[i][1] = t[1];
+		tess.tangent[i][2] = t[2];
+		tess.tangent[i][3] = (DotProduct(nxt, tdir[i]) < 0.0f) ? -1.0f : 1.0f;
+	}
+}
+
+/*
+==================
+R_CalcTessLightDir
+
+Samples per-vertex light direction from the world lightgrid or current entity lightDir.
+==================
+*/
+void R_CalcTessLightDir(void) {
+	int i;
+	const qboolean hasGrid = (tr.world != NULL && tr.world->lightGridData != NULL) ? qtrue : qfalse;
+
+	for (i = 0; i < tess.numVertexes; i++) {
+		vec3_t ambient, directed, dir;
+
+		if (hasGrid && R_LightForPoint(tess.xyz[i], ambient, directed, dir)) {
+			VectorCopy(dir, tess.lightdir[i]);
+		} else if (backEnd.currentEntity && backEnd.currentEntity != &tr.worldEntity) {
+			VectorCopy(backEnd.currentEntity->lightDir, tess.lightdir[i]);
+		} else {
+			VectorSet(tess.lightdir[i], 0.0f, 0.0f, 1.0f);
+		}
+		tess.lightdir[i][3] = 0.0f;
+	}
+}

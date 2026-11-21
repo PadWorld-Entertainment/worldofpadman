@@ -46,6 +46,23 @@ SURFACE SHADERS
 
 shaderCommands_t tess;
 
+static image_t *R_GetAnimatedImage(const textureBundle_t *bundle) {
+	int64_t index;
+	double v;
+
+	if (bundle->numImageAnimations <= 1) {
+		return bundle->image[0];
+	}
+
+	v = tess.shaderTime * bundle->imageAnimationSpeed; // fix for frameloss bug -EC-
+	index = (int64_t)v;
+	if (index < 0) {
+		index = 0;
+	}
+	index %= bundle->numImageAnimations;
+	return bundle->image[index];
+}
+
 /*
 =================
 R_BindAnimatedImage
@@ -761,6 +778,64 @@ static void RB_IterateStagesGeneric(const shaderCommands_t *input, qboolean fogC
 
 		tess_flags |= pStage->tessFlags;
 
+		if (pStage->isLightall) {
+			image_t *diffuseImg = R_GetAnimatedImage(&pStage->bundle[0]);
+			image_t *lightmapImg =
+				(pStage->lightallFlags & LIGHTALL_LIGHTMAP) ? pStage->bundle[1].image[0] : tr.whiteImage;
+			const trRefEntity_t *ent = backEnd.currentEntity ? backEnd.currentEntity : &tr.worldEntity;
+			VkDescriptorSet matSet;
+
+#ifdef USE_VBO
+			if (tess.vboIndex == 0)
+#endif
+			{
+				R_ComputeTexCoords(0, &pStage->bundle[0]);
+				if (pStage->lightallFlags & LIGHTALL_LIGHTMAP) {
+					R_ComputeTexCoords(1, &pStage->bundle[1]);
+				}
+				R_ComputeColors(0, tess.svars.colors[0], pStage);
+			}
+
+			if (r_lightmap->integer && (pStage->lightallFlags & LIGHTALL_LIGHTMAP)) {
+				diffuseImg = tr.whiteImage;
+			}
+
+			VectorCopy(backEnd.or.viewOrigin, uniform.eyePos);
+			uniform.eyePos[3] = 0.0f;
+			Vector4Copy(pStage->normalScale, uniform.normalScale);
+			Vector4Copy(pStage->specularScale, uniform.specularScale);
+			VectorScale(ent->directedLight, 1.0f / 255.0f, uniform.directedLight);
+			uniform.directedLight[3] = r_deluxeSpecular->value;
+			VectorScale(ent->ambientLight, 1.0f / 255.0f, uniform.ambientLight);
+			uniform.ambientLight[3] = r_parallaxMapOffset->value;
+			VectorCopy(ent->lightDir, uniform.lightDir);
+			uniform.lightDir[3] = (float)((r_glossType->integer & 7) + (r_parallaxMapShadows->integer ? 8 : 0));
+
+			VK_PushUniform(&uniform);
+			pushUniform = qfalse;
+
+			if (backEnd.viewParms.portalView == PV_MIRROR) {
+				pipeline = pStage->vk_mirror_pipeline[fog_stage];
+			} else {
+				pipeline = pStage->vk_pipeline[fog_stage];
+			}
+
+			matSet = vk_get_material_descriptor(diffuseImg, lightmapImg, pStage->normalMap, pStage->deluxeMap,
+												pStage->specularMap, tr.fogImage, tr.whiteImage);
+
+			vk_bind_pipeline(pipeline);
+			vk_bind_material_descriptor(matSet);
+			vk_bind_geometry(tess_flags);
+			vk_draw_geometry(tess.depthRange, qtrue);
+
+			if (r_lightmap->integer && (pStage->lightallFlags & LIGHTALL_LIGHTMAP)) {
+				break;
+			}
+
+			tess_flags = 0;
+			continue;
+		}
+
 		for (i = 0; i < pStage->numTexBundles; i++) {
 			if (pStage->bundle[i].image[0] != NULL) {
 				GL_SelectTexture(i);
@@ -945,6 +1020,48 @@ void VK_LightingPass(void) {
 	if (fog_stage)
 		vk_update_descriptor(VK_DESC_FOG_DLIGHT, tr.fogImage->descriptor);
 
+#ifdef USE_VBO
+	if (tess.vboIndex == 0)
+#endif
+	{
+		R_ComputeTexCoords(tess.shader->lightingBundle, &pStage->bundle[tess.shader->lightingBundle]);
+	}
+
+	if (pStage->isLightall && (pStage->lightallFlags & (LIGHTALL_NORMALMAP | LIGHTALL_SPECULARMAP))) {
+		Vk_Pipeline_Def def;
+		VkDescriptorSet matSet;
+		image_t *diffuseImg = R_GetAnimatedImage(&pStage->bundle[tess.shader->lightingBundle]);
+
+		Vector4Copy(pStage->normalScale, uniform.normalScale);
+		Vector4Copy(pStage->specularScale, uniform.specularScale);
+		uniform.lightDir[3] = (float)((r_glossType->integer & 7) + (r_parallaxMapShadows->integer ? 8 : 0));
+		uniform_offset = VK_PushUniform(&uniform);
+		if (uniform_offset == ~0U) {
+			return;
+		}
+
+		Com_Memset(&def, 0, sizeof(def));
+		def.shader_type = tess.light->linear ? TYPE_LIGHTALL_DLIGHT_LINEAR : TYPE_LIGHTALL_DLIGHT;
+		def.state_bits =
+			GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL | (pStage->stateBits & GLS_ATEST_BITS);
+		def.face_culling = cull;
+		def.polygon_offset = tess.shader->polygonOffset;
+		def.fog_stage = fog_stage;
+		def.abs_light = abs_light;
+		def.lightall_flags = pStage->lightallFlags;
+
+		pipeline = vk_find_pipeline_ext(0, &def, qtrue);
+		matSet = vk_get_material_descriptor(diffuseImg, tr.whiteImage, pStage->normalMap, tr.flatNormalImage,
+											pStage->specularMap, tr.fogImage, tr.whiteImage);
+
+		vk_bind_pipeline(pipeline);
+		vk_bind_material_descriptor(matSet);
+		vk_bind_index();
+		vk_bind_lighting_tangent(tess.shader->lightingStage, tess.shader->lightingBundle);
+		vk_draw_geometry(tess.depthRange, qtrue);
+		return;
+	}
+
 	if (tess.light->linear)
 		pipeline = vk.dlight1_pipelines_x[cull][tess.shader->polygonOffset][fog_stage][abs_light];
 	else
@@ -952,13 +1069,6 @@ void VK_LightingPass(void) {
 
 	GL_SelectTexture(0);
 	R_BindAnimatedImage(&pStage->bundle[tess.shader->lightingBundle]);
-
-#ifdef USE_VBO
-	if (tess.vboIndex == 0)
-#endif
-	{
-		R_ComputeTexCoords(tess.shader->lightingBundle, &pStage->bundle[tess.shader->lightingBundle]);
-	}
 
 	vk_bind_pipeline(pipeline);
 	vk_bind_index();
@@ -977,7 +1087,15 @@ void RB_StageIteratorGeneric(void) {
 		tess.vboStage = 0;
 	} else
 #endif
+	{
 		RB_DeformTessGeometry();
+		if (tess.shader->needsTangent) {
+			R_CalcTessTangents();
+		}
+		if (tess.shader->needsLightDir) {
+			R_CalcTessLightDir();
+		}
+	}
 
 #ifdef USE_PMLIGHT
 	if (tess.dlightPass) {

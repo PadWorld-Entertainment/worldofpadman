@@ -167,6 +167,126 @@ static int lightmapHeight;
 static int lightmapCountX;
 static int lightmapCountY;
 
+static uint16_t FloatToHalf(float f) {
+	union {
+		float f;
+		uint32_t u;
+	} bits;
+	uint32_t sign, exp, mant;
+
+	bits.f = f;
+	sign = (bits.u >> 16) & 0x8000u;
+	exp = (bits.u >> 23) & 0xFFu;
+	mant = bits.u & 0x007FFFFFu;
+
+	if (exp == 0xFFu) {
+		return (uint16_t)(sign | 0x7C00u | (mant ? 1u : 0u));
+	}
+	if (exp <= 112u) {
+		return (uint16_t)sign;
+	}
+	if (exp >= 143u) {
+		return (uint16_t)(sign | 0x7BFFu);
+	}
+	return (uint16_t)(sign | ((exp - 112u) << 10) | (mant >> 13));
+}
+
+static void FillBordersFloat(uint16_t *img) {
+#define PIXF(xx, yy, offs) img[((yy) * LIGHTMAP_LEN + (xx)) * 4 + (offs)]
+	int x0, y0, x1, y1, n, len, i, c;
+
+	for (n = LIGHTMAP_BORDER; n > 0; n--) {
+		x0 = n - 1;
+		x1 = LIGHTMAP_LEN - n;
+		y0 = n - 1;
+		y1 = LIGHTMAP_LEN - n;
+		len = LIGHTMAP_SIZE + (LIGHTMAP_BORDER * 2 - n);
+		for (i = n; i < len; i++) {
+			for (c = 0; c < 4; c++) {
+				PIXF(i, y0, c) = PIXF(i, y0 + 1, c);
+				PIXF(x0, i, c) = PIXF(x0 + 1, i, c);
+				PIXF(i, y1, c) = PIXF(i, y1 - 1, c);
+				PIXF(x1, i, c) = PIXF(x1 - 1, i, c);
+			}
+		}
+		for (c = 0; c < 4; c++) {
+			PIXF(x0, y0, c) = PIXF(x0 + 1, y0 + 1, c);
+			PIXF(x1, y0, c) = PIXF(x1 - 1, y0 + 1, c);
+			PIXF(x0, y1, c) = PIXF(x0 + 1, y1 - 1, c);
+			PIXF(x1, y1, c) = PIXF(x1 - 1, y1 - 1, c);
+		}
+	}
+#undef PIXF
+}
+
+static void R_ProcessLightmapFloat(uint16_t *image, const byte *buf_p) {
+	int x, y;
+	const float scale = powf(2.0f, (float)(r_mapOverBrightBits->integer - tr.overbrightBits)) / 255.0f;
+	const uint16_t one = FloatToHalf(1.0f);
+
+	for (y = 0; y < LIGHTMAP_SIZE; y++) {
+		for (x = 0; x < LIGHTMAP_SIZE; x++) {
+			uint16_t *dst = tr.mergeLightmaps
+								? &image[((y + LIGHTMAP_BORDER) * LIGHTMAP_LEN + x + LIGHTMAP_BORDER) * 4]
+								: &image[(y * LIGHTMAP_SIZE + x) * 4];
+			float r = buf_p[0] * scale;
+			float g = buf_p[1] * scale;
+			float b = buf_p[2] * scale;
+
+			if (r_mapGreyScale->integer) {
+				float luma = LUMA(r, g, b);
+				r = g = b = luma;
+			} else if (r_mapGreyScale->value) {
+				float gs = fabs(r_mapGreyScale->value);
+				float luma = LUMA(r, g, b);
+				r = LERP(r, luma, gs);
+				g = LERP(g, luma, gs);
+				b = LERP(b, luma, gs);
+			}
+
+			dst[0] = FloatToHalf(r);
+			dst[1] = FloatToHalf(g);
+			dst[2] = FloatToHalf(b);
+			dst[3] = one;
+			buf_p += 3;
+		}
+	}
+	if (tr.mergeLightmaps) {
+		FillBordersFloat(image);
+	}
+}
+
+static void FillBorders(byte *img);
+
+static void R_ProcessDeluxemap(byte *image, const byte *buf_p) {
+	int x, y;
+
+	if (tr.mergeLightmaps) {
+		for (y = 0; y < LIGHTMAP_SIZE; y++) {
+			for (x = 0; x < LIGHTMAP_SIZE; x++) {
+				byte *dst = &image[((y + LIGHTMAP_BORDER) * LIGHTMAP_LEN + x + LIGHTMAP_BORDER) * 4];
+				dst[0] = buf_p[0];
+				dst[1] = buf_p[1];
+				dst[2] = buf_p[2];
+				dst[3] = 255;
+				buf_p += 3;
+			}
+		}
+		FillBorders(image);
+	} else {
+		for (y = 0; y < LIGHTMAP_SIZE; y++) {
+			for (x = 0; x < LIGHTMAP_SIZE; x++) {
+				byte *dst = &image[(y * LIGHTMAP_SIZE + x) * 4];
+				dst[0] = buf_p[0];
+				dst[1] = buf_p[1];
+				dst[2] = buf_p[2];
+				dst[3] = 255;
+				buf_p += 3;
+			}
+		}
+	}
+}
+
 static void FillBorders(byte *img) {
 #define PIX(xx, yy, offs) img[((yy) * LIGHTMAP_LEN + (xx)) * 4 + (offs)]
 	int x0, y0;
@@ -335,6 +455,10 @@ static void R_LoadMergedLightmaps(const lump_t *l, byte *image) {
 	const byte *buf;
 	int offs;
 	int i, x, y;
+	int numLm;
+	int step;
+	int lmFlags = lightmapFlags | IMGFLAG_CLAMPTOBORDER;
+	uint16_t floatImage[LIGHTMAP_LEN * LIGHTMAP_LEN * 4];
 	float maxIntensity = 0;
 
 	if (l->filelen < LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3)
@@ -343,16 +467,31 @@ static void R_LoadMergedLightmaps(const lump_t *l, byte *image) {
 	buf = fileBase + l->fileofs;
 
 	// create all the lightmaps
-	tr.numLightmaps = l->filelen / (LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3);
+	numLm = l->filelen / (LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3);
+	if (tr.worldDeluxeMapping) {
+		numLm >>= 1;
+	}
+	step = (tr.worldDeluxeMapping ? 2 : 1) * LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3;
 
-	tr.numLightmaps = SetLightmapParams(tr.numLightmaps, glConfig.maxTextureSize);
+	if (r_floatLightmap->integer) {
+		lmFlags |= IMGFLAG_FLOAT;
+	}
+
+	tr.numLightmaps = SetLightmapParams(numLm, glConfig.maxTextureSize);
 
 	tr.lightmaps = ri.Hunk_Alloc(tr.numLightmaps * sizeof(image_t *), h_low);
+	if (tr.worldDeluxeMapping) {
+		tr.deluxemaps = ri.Hunk_Alloc(tr.numLightmaps * sizeof(image_t *), h_low);
+	}
 
 	for (offs = 0, i = 0; i < tr.numLightmaps; i++) {
 
 		tr.lightmaps[i] = R_CreateImage2(va("*mergedLightmap%d", i), NULL, NULL, lightmapWidth, lightmapHeight,
-										 lightmapFlags | IMGFLAG_CLAMPTOBORDER);
+										 lmFlags);
+		if (tr.worldDeluxeMapping) {
+			tr.deluxemaps[i] = R_CreateImage2(va("*mergedDeluxemap%d", i), NULL, NULL, lightmapWidth, lightmapHeight,
+											  lightmapFlags | IMGFLAG_CLAMPTOBORDER);
+		}
 
 		for (y = 0; y < lightmapCountY; y++) {
 			if (offs >= l->filelen)
@@ -362,20 +501,27 @@ static void R_LoadMergedLightmaps(const lump_t *l, byte *image) {
 				if (offs >= l->filelen)
 					break;
 
-				R_ProcessLightmap(image, buf + offs, maxIntensity);
+				if (r_floatLightmap->integer) {
+					R_ProcessLightmapFloat(floatImage, buf + offs);
+					vk_upload_image_data(tr.lightmaps[i], x * LIGHTMAP_LEN, y * LIGHTMAP_LEN, LIGHTMAP_LEN,
+										 LIGHTMAP_LEN, 1, (const byte *)floatImage, LIGHTMAP_LEN * LIGHTMAP_LEN * 8,
+										 qtrue);
+				} else {
+					R_ProcessLightmap(image, buf + offs, maxIntensity);
+					vk_upload_image_data(tr.lightmaps[i], x * LIGHTMAP_LEN, y * LIGHTMAP_LEN, LIGHTMAP_LEN,
+										 LIGHTMAP_LEN, 1, image, LIGHTMAP_LEN * LIGHTMAP_LEN * 4, qtrue);
+				}
 
-				vk_upload_image_data(tr.lightmaps[i], x * LIGHTMAP_LEN, y * LIGHTMAP_LEN, LIGHTMAP_LEN, LIGHTMAP_LEN, 1,
-									 image, LIGHTMAP_LEN * LIGHTMAP_LEN * 4, qtrue);
+				if (tr.worldDeluxeMapping) {
+					R_ProcessDeluxemap(image, buf + offs + LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3);
+					vk_upload_image_data(tr.deluxemaps[i], x * LIGHTMAP_LEN, y * LIGHTMAP_LEN, LIGHTMAP_LEN,
+										 LIGHTMAP_LEN, 1, image, LIGHTMAP_LEN * LIGHTMAP_LEN * 4, qtrue);
+				}
 
-				offs += LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3;
+				offs += step;
 			}
 		}
-		//
 	}
-
-	// if ( r_lightmap->integer == 2 )	{
-	//	ri.Printf( PRINT_ALL, "Brightest lightmap value: %d\n", ( int ) ( maxIntensity * 255 ) );
-	// }
 }
 
 /*
@@ -383,13 +529,18 @@ static void R_LoadMergedLightmaps(const lump_t *l, byte *image) {
 R_LoadLightmaps
 ===============
 */
-static void R_LoadLightmaps(const lump_t *l) {
+static void R_LoadLightmaps(const lump_t *l, const lump_t *surfs) {
 	const byte *buf;
 	byte image[LIGHTMAP_LEN * LIGHTMAP_LEN * 4];
-	int i, numLightmaps;
+	uint16_t floatImage[LIGHTMAP_LEN * LIGHTMAP_LEN * 4];
+	int i, numLightmaps, step;
+	int lmFlags = lightmapFlags | IMGFLAG_CLAMPTOEDGE;
 	float maxIntensity = 0;
 
 	tr.numLightmaps = 0;
+	tr.lightmaps = NULL;
+	tr.deluxemaps = NULL;
+	tr.worldDeluxeMapping = qfalse;
 	tr.mergeLightmaps = qfalse;
 	tr.lightmapScale[0] = 1.0f;
 	tr.lightmapScale[1] = 1.0f;
@@ -412,6 +563,24 @@ static void R_LoadLightmaps(const lump_t *l) {
 
 	numLightmaps = l->filelen / (LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3);
 
+	// Check for deluxemaps (even lightmap indices across all surfaces and >1 lightmap page)
+	if (numLightmaps > 1 && surfs != NULL) {
+		const dsurface_t *ds = (const dsurface_t *)(fileBase + surfs->fileofs);
+		int numSurfs = surfs->filelen / sizeof(dsurface_t);
+		tr.worldDeluxeMapping = qtrue;
+		for (i = 0; i < numSurfs; i++, ds++) {
+			int lmNum = LittleLong(ds->lightmapNum);
+			if (lmNum >= 0 && (lmNum & 1) != 0) {
+				tr.worldDeluxeMapping = qfalse;
+				break;
+			}
+		}
+	}
+
+	if (tr.worldDeluxeMapping) {
+		numLightmaps >>= 1;
+	}
+
 	if (r_mergeLightmaps->integer && numLightmaps > 1) {
 		// check for low texture sizes
 		if (glConfig.maxTextureSize >= LIGHTMAP_LEN * 2) {
@@ -422,21 +591,36 @@ static void R_LoadLightmaps(const lump_t *l) {
 	}
 
 	buf = fileBase + l->fileofs;
+	step = (tr.worldDeluxeMapping ? 2 : 1) * LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3;
+	if (r_floatLightmap->integer) {
+		lmFlags |= IMGFLAG_FLOAT;
+	}
 
 	// create all the lightmaps
 	tr.numLightmaps = numLightmaps;
 
 	tr.lightmaps = ri.Hunk_Alloc(tr.numLightmaps * sizeof(image_t *), h_low);
-
-	for (i = 0; i < tr.numLightmaps; i++) {
-		maxIntensity = R_ProcessLightmap(image, buf + i * LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3, maxIntensity);
-		tr.lightmaps[i] = R_CreateImage2(va("*lightmap%d", i), NULL, image, LIGHTMAP_SIZE, LIGHTMAP_SIZE,
-										 lightmapFlags | IMGFLAG_CLAMPTOEDGE);
+	if (tr.worldDeluxeMapping) {
+		tr.deluxemaps = ri.Hunk_Alloc(tr.numLightmaps * sizeof(image_t *), h_low);
 	}
 
-	// if ( r_lightmap->integer == 2 )	{
-	//	ri.Printf( PRINT_ALL, "Brightest lightmap value: %d\n", ( int ) ( maxIntensity * 255 ) );
-	// }
+	for (i = 0; i < tr.numLightmaps; i++) {
+		const byte *src = buf + i * step;
+		if (r_floatLightmap->integer) {
+			R_ProcessLightmapFloat(floatImage, src);
+			tr.lightmaps[i] = R_CreateImage2(va("*lightmap%d", i), NULL, (const byte *)floatImage, LIGHTMAP_SIZE,
+											 LIGHTMAP_SIZE, lmFlags);
+		} else {
+			maxIntensity = R_ProcessLightmap(image, src, maxIntensity);
+			tr.lightmaps[i] = R_CreateImage2(va("*lightmap%d", i), NULL, image, LIGHTMAP_SIZE, LIGHTMAP_SIZE, lmFlags);
+		}
+
+		if (tr.worldDeluxeMapping) {
+			R_ProcessDeluxemap(image, src + LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3);
+			tr.deluxemaps[i] = R_CreateImage2(va("*deluxemap%d", i), NULL, image, LIGHTMAP_SIZE, LIGHTMAP_SIZE,
+											  lightmapFlags | IMGFLAG_CLAMPTOEDGE);
+		}
+	}
 }
 
 /*
@@ -637,6 +821,9 @@ static void ParseFace(const dsurface_t *ds, const drawVert_t *verts, int numPoin
 	// static const int idx_pattern2[] = {5, 4, 3, 2, 3, 4};
 
 	lightmapNum = LittleLong(ds->lightmapNum);
+	if (lightmapNum >= 0 && tr.worldDeluxeMapping) {
+		lightmapNum >>= 1;
+	}
 	if (lightmapNum >= 0 && tr.mergeLightmaps) {
 		lightmapNum = R_GetLightmapCoords(lightmapNum, &lightmapX, &lightmapY);
 	} else {
@@ -752,6 +939,9 @@ static void ParseMesh(const dsurface_t *ds, const drawVert_t *verts, int numVert
 	static surfaceType_t skipData = SF_SKIP;
 
 	lightmapNum = LittleLong(ds->lightmapNum);
+	if (lightmapNum >= 0 && tr.worldDeluxeMapping) {
+		lightmapNum >>= 1;
+	}
 	if (lightmapNum >= 0 && tr.mergeLightmaps) {
 		lightmapNum = R_GetLightmapCoords(lightmapNum, &lightmapX, &lightmapY);
 	} else {
@@ -830,6 +1020,9 @@ static void ParseTriSurf(const dsurface_t *ds, const drawVert_t *verts, int numV
 	float lightmapX, lightmapY;
 
 	lightmapNum = LittleLong(ds->lightmapNum);
+	if (lightmapNum >= 0 && tr.worldDeluxeMapping) {
+		lightmapNum >>= 1;
+	}
 	if (lightmapNum >= 0 && tr.mergeLightmaps) {
 		lightmapNum = R_GetLightmapCoords(lightmapNum, &lightmapX, &lightmapY);
 	} else {
@@ -2466,7 +2659,7 @@ void RE_LoadWorldMap(const char *name) {
 	}
 
 	// load into heap
-	R_LoadLightmaps(&header->lumps[LUMP_LIGHTMAPS]);
+	R_LoadLightmaps(&header->lumps[LUMP_LIGHTMAPS], &header->lumps[LUMP_SURFACES]);
 	R_PreLoadFogs(&header->lumps[LUMP_FOGS]);
 	R_LoadShaders(&header->lumps[LUMP_SHADERS]);
 	R_LoadPlanes(&header->lumps[LUMP_PLANES]);
@@ -2480,16 +2673,16 @@ void RE_LoadWorldMap(const char *name) {
 	R_LoadLightGrid(&header->lumps[LUMP_LIGHTGRID]);
 	R_LoadWorldSun();
 
-#ifdef USE_VBO
-	R_BuildWorldVBO(s_worldData.surfaces, s_worldData.numsurfaces);
-#endif
-
 	tr.mapLoading = qfalse;
 
 	s_worldData.dataSize = (byte *)ri.Hunk_Alloc(0, h_low) - startMarker;
 
-	// only set tr.world now that we know the entire level has loaded properly
+	// expose world before VBO build so R_LightForPoint / lightdir queries can access lightGridData
 	tr.world = &s_worldData;
+
+#ifdef USE_VBO
+	R_BuildWorldVBO(s_worldData.surfaces, s_worldData.numsurfaces);
+#endif
 
 	ri.FS_FreeFile(buffer.v);
 }

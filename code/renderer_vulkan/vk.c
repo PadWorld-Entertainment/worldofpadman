@@ -2939,6 +2939,37 @@ static void vk_create_shader_modules(void) {
 	SET_OBJECT_NAME(vk.modules.frag.light[1][1], "linear light fog fragment module",
 					VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
 
+	vk.modules.vert.lightall[0] = SHADER_MODULE(vert_lightall);
+	vk.modules.vert.lightall[1] = SHADER_MODULE(vert_lightall_fog);
+	vk.modules.frag.lightall[0] = SHADER_MODULE(frag_lightall);
+	vk.modules.frag.lightall[1] = SHADER_MODULE(frag_lightall_fog);
+	vk.modules.vert.light_mat[0] = SHADER_MODULE(vert_light_mat);
+	vk.modules.vert.light_mat[1] = SHADER_MODULE(vert_light_mat_fog);
+	vk.modules.frag.light_mat[0][0] = SHADER_MODULE(frag_light_mat);
+	vk.modules.frag.light_mat[0][1] = SHADER_MODULE(frag_light_mat_fog);
+	vk.modules.frag.light_mat[1][0] = SHADER_MODULE(frag_light_mat_line);
+	vk.modules.frag.light_mat[1][1] = SHADER_MODULE(frag_light_mat_line_fog);
+	SET_OBJECT_NAME(vk.modules.vert.lightall[0], "lightall vertex module",
+					VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
+	SET_OBJECT_NAME(vk.modules.vert.lightall[1], "lightall fog vertex module",
+					VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
+	SET_OBJECT_NAME(vk.modules.frag.lightall[0], "lightall fragment module",
+					VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
+	SET_OBJECT_NAME(vk.modules.frag.lightall[1], "lightall fog fragment module",
+					VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
+	SET_OBJECT_NAME(vk.modules.vert.light_mat[0], "light material vertex module",
+					VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
+	SET_OBJECT_NAME(vk.modules.vert.light_mat[1], "light material fog vertex module",
+					VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
+	SET_OBJECT_NAME(vk.modules.frag.light_mat[0][0], "light material fragment module",
+					VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
+	SET_OBJECT_NAME(vk.modules.frag.light_mat[0][1], "light material fog fragment module",
+					VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
+	SET_OBJECT_NAME(vk.modules.frag.light_mat[1][0], "linear light material fragment module",
+					VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
+	SET_OBJECT_NAME(vk.modules.frag.light_mat[1][1], "linear light material fog fragment module",
+					VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
+
 	vk.modules.color_fs = SHADER_MODULE(color_frag_spv);
 	vk.modules.color_vs = SHADER_MODULE(color_vert_spv);
 
@@ -4226,8 +4257,8 @@ void vk_initialize(void) {
 		uint32_t i, maxSets;
 
 		pool_size[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-		pool_size[0].descriptorCount =
-			MAX_DRAWIMAGES + 1 + 1 + 1 + VK_NUM_BLOOM_PASSES * 2; // color, screenmap, bloom descriptors
+		pool_size[0].descriptorCount = MAX_DRAWIMAGES + 1 + 1 + 1 + VK_NUM_BLOOM_PASSES * 2 +
+									   MAX_VK_MATERIAL_SETS * 7; // color, screenmap, bloom, material descriptors
 
 		pool_size[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
 		pool_size[1].descriptorCount = NUM_COMMAND_BUFFERS;
@@ -4238,9 +4269,7 @@ void vk_initialize(void) {
 		pool_size[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
 		pool_size[2].descriptorCount = 1;
 
-		for (i = 0, maxSets = 0; i < ARRAY_LEN(pool_size); i++) {
-			maxSets += pool_size[i].descriptorCount;
-		}
+		maxSets = MAX_DRAWIMAGES + 1 + 1 + 1 + VK_NUM_BLOOM_PASSES * 2 + MAX_VK_MATERIAL_SETS + NUM_COMMAND_BUFFERS + 1;
 
 		desc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
 		desc.pNext = NULL;
@@ -4261,6 +4290,26 @@ void vk_initialize(void) {
 							 VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT, &vk.set_layout_uniform);
 	vk_create_layout_binding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC,
 							 VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT, &vk.set_layout_storage);
+	{
+		VkDescriptorSetLayoutBinding mat_bindings[7];
+		VkDescriptorSetLayoutCreateInfo mat_desc;
+		uint32_t b;
+
+		for (b = 0; b < ARRAY_LEN(mat_bindings); b++) {
+			mat_bindings[b].binding = b;
+			mat_bindings[b].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+			mat_bindings[b].descriptorCount = 1;
+			mat_bindings[b].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+			mat_bindings[b].pImmutableSamplers = NULL;
+		}
+		mat_desc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+		mat_desc.pNext = NULL;
+		mat_desc.flags = 0;
+		mat_desc.bindingCount = ARRAY_LEN(mat_bindings);
+		mat_desc.pBindings = mat_bindings;
+
+		VK_CHECK(qvkCreateDescriptorSetLayout(vk.device, &mat_desc, NULL, &vk.set_layout_material));
+	}
 	// vk_create_layout_binding( 0, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, VK_SHADER_STAGE_FRAGMENT_BIT,
 	// &vk.set_layout_input );
 
@@ -4291,6 +4340,19 @@ void vk_initialize(void) {
 		desc.pPushConstantRanges = &push_range;
 
 		VK_CHECK(qvkCreatePipelineLayout(vk.device, &desc, NULL, &vk.pipeline_layout));
+
+		// lightall material pipeline layout (set 0: dynamic uniform, set 1: material textures 0..6)
+		set_layouts[0] = vk.set_layout_uniform;
+		set_layouts[1] = vk.set_layout_material;
+		desc.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+		desc.pNext = NULL;
+		desc.flags = 0;
+		desc.setLayoutCount = 2;
+		desc.pSetLayouts = set_layouts;
+		desc.pushConstantRangeCount = 1;
+		desc.pPushConstantRanges = &push_range;
+
+		VK_CHECK(qvkCreatePipelineLayout(vk.device, &desc, NULL, &vk.pipeline_layout_lightall));
 
 		// flare test pipeline
 		set_layouts[0] = vk.set_layout_storage; // dynamic storage buffer
@@ -4329,6 +4391,8 @@ void vk_initialize(void) {
 		SET_OBJECT_NAME(vk.pipeline_layout_post_process, "pipeline layout - post-processing",
 						VK_DEBUG_REPORT_OBJECT_TYPE_PIPELINE_LAYOUT_EXT);
 		SET_OBJECT_NAME(vk.pipeline_layout_blend, "pipeline layout - blend",
+						VK_DEBUG_REPORT_OBJECT_TYPE_PIPELINE_LAYOUT_EXT);
+		SET_OBJECT_NAME(vk.pipeline_layout_lightall, "pipeline layout - lightall",
 						VK_DEBUG_REPORT_OBJECT_TYPE_PIPELINE_LAYOUT_EXT);
 	}
 
@@ -4559,11 +4623,13 @@ void vk_shutdown(refShutdownCode_t code) {
 	qvkDestroyDescriptorSetLayout(vk.device, vk.set_layout_sampler, NULL);
 	qvkDestroyDescriptorSetLayout(vk.device, vk.set_layout_uniform, NULL);
 	qvkDestroyDescriptorSetLayout(vk.device, vk.set_layout_storage, NULL);
+	qvkDestroyDescriptorSetLayout(vk.device, vk.set_layout_material, NULL);
 
 	qvkDestroyPipelineLayout(vk.device, vk.pipeline_layout, NULL);
 	qvkDestroyPipelineLayout(vk.device, vk.pipeline_layout_storage, NULL);
 	qvkDestroyPipelineLayout(vk.device, vk.pipeline_layout_post_process, NULL);
 	qvkDestroyPipelineLayout(vk.device, vk.pipeline_layout_blend, NULL);
+	qvkDestroyPipelineLayout(vk.device, vk.pipeline_layout_lightall, NULL);
 
 #ifdef USE_VBO
 	vk_release_vbo();
@@ -4607,10 +4673,26 @@ void vk_shutdown(refShutdownCode_t code) {
 			qvkDestroyShaderModule(vk.device, vk.modules.vert.light[i], NULL);
 			vk.modules.vert.light[i] = VK_NULL_HANDLE;
 		}
+		if (vk.modules.vert.lightall[i] != VK_NULL_HANDLE) {
+			qvkDestroyShaderModule(vk.device, vk.modules.vert.lightall[i], NULL);
+			vk.modules.vert.lightall[i] = VK_NULL_HANDLE;
+		}
+		if (vk.modules.frag.lightall[i] != VK_NULL_HANDLE) {
+			qvkDestroyShaderModule(vk.device, vk.modules.frag.lightall[i], NULL);
+			vk.modules.frag.lightall[i] = VK_NULL_HANDLE;
+		}
+		if (vk.modules.vert.light_mat[i] != VK_NULL_HANDLE) {
+			qvkDestroyShaderModule(vk.device, vk.modules.vert.light_mat[i], NULL);
+			vk.modules.vert.light_mat[i] = VK_NULL_HANDLE;
+		}
 		for (j = 0; j < 2; j++) {
 			if (vk.modules.frag.light[i][j] != VK_NULL_HANDLE) {
 				qvkDestroyShaderModule(vk.device, vk.modules.frag.light[i][j], NULL);
 				vk.modules.frag.light[i][j] = VK_NULL_HANDLE;
+			}
+			if (vk.modules.frag.light_mat[i][j] != VK_NULL_HANDLE) {
+				qvkDestroyShaderModule(vk.device, vk.modules.frag.light_mat[i][j], NULL);
+				vk.modules.frag.light_mat[i][j] = VK_NULL_HANDLE;
 			}
 		}
 	}
@@ -4898,6 +4980,10 @@ static const byte *resample_image_data(const int target_format, const byte *data
 		*bytes_per_pixel = 3;
 		return buffer;
 	}
+
+	case VK_FORMAT_R16G16B16A16_SFLOAT:
+		*bytes_per_pixel = 8;
+		return data;
 
 	default:
 		*bytes_per_pixel = 4;
@@ -5677,8 +5763,8 @@ void vk_create_blur_pipeline(uint32_t index, uint32_t width, uint32_t height, qb
 					VK_DEBUG_REPORT_OBJECT_TYPE_PIPELINE_EXT);
 }
 
-static VkVertexInputBindingDescription bindings[8];
-static VkVertexInputAttributeDescription attribs[8];
+static VkVertexInputBindingDescription bindings[10];
+static VkVertexInputAttributeDescription attribs[10];
 static uint32_t num_binds;
 static uint32_t num_attrs;
 
@@ -5701,10 +5787,10 @@ VkPipeline create_pipeline(const Vk_Pipeline_Def *def, renderPass_t renderPassIn
 	VkShaderModule *vs_module = NULL;
 	VkShaderModule *fs_module = NULL;
 	// int32_t vert_spec_data[1]; // clippping
-	floatint_t frag_spec_data[11]; // 0:alpha-test-func, 1:alpha-test-value, 2:depth-fragment, 3:alpha-to-coverage,
+	floatint_t frag_spec_data[12]; // 0:alpha-test-func, 1:alpha-test-value, 2:depth-fragment, 3:alpha-to-coverage,
 								   // 4:color_mode, 5:abs_light, 6:multitexture mode, 7:discard mode, 8: ident.color, 9
-								   // - ident.alpha, 10 - acff
-	VkSpecializationMapEntry spec_entries[12];
+								   // - ident.alpha, 10 - acff, 11 - lightall_flags
+	VkSpecializationMapEntry spec_entries[13];
 	// VkSpecializationInfo vert_spec_info;
 	VkSpecializationInfo frag_spec_info;
 	VkPipelineVertexInputStateCreateInfo vertex_input_state;
@@ -5734,6 +5820,21 @@ VkPipeline create_pipeline(const Vk_Pipeline_Def *def, renderPass_t renderPassIn
 	case TYPE_SIGNLE_TEXTURE_LIGHTING_LINEAR:
 		vs_module = &vk.modules.vert.light[0];
 		fs_module = &vk.modules.frag.light[1][0];
+		break;
+
+	case TYPE_LIGHTALL:
+		vs_module = &vk.modules.vert.lightall[0];
+		fs_module = &vk.modules.frag.lightall[0];
+		break;
+
+	case TYPE_LIGHTALL_DLIGHT:
+		vs_module = &vk.modules.vert.light_mat[0];
+		fs_module = &vk.modules.frag.light_mat[0][0];
+		break;
+
+	case TYPE_LIGHTALL_DLIGHT_LINEAR:
+		vs_module = &vk.modules.vert.light_mat[0];
+		fs_module = &vk.modules.frag.light_mat[1][0];
 		break;
 
 	case TYPE_SIGNLE_TEXTURE_DF:
@@ -5978,10 +6079,15 @@ VkPipeline create_pipeline(const Vk_Pipeline_Def *def, renderPass_t renderPassIn
 	switch (def->shader_type) {
 	case TYPE_SIGNLE_TEXTURE_LIGHTING:
 	case TYPE_SIGNLE_TEXTURE_LIGHTING_LINEAR:
+	case TYPE_LIGHTALL_DLIGHT:
+	case TYPE_LIGHTALL_DLIGHT_LINEAR:
 		frag_spec_data[5].i = def->abs_light ? 1 : 0;
+		break;
 	default:
 		break;
 	}
+
+	frag_spec_data[11].i = (int32_t)def->lightall_flags;
 
 	// multutexture mode
 	switch (def->shader_type) {
@@ -6134,9 +6240,13 @@ VkPipeline create_pipeline(const Vk_Pipeline_Def *def, renderPass_t renderPassIn
 	spec_entries[11].offset = 10 * sizeof(int32_t);
 	spec_entries[11].size = sizeof(int32_t);
 
-	frag_spec_info.mapEntryCount = 11;
+	spec_entries[12].constantID = 11; // lightall_flags
+	spec_entries[12].offset = 11 * sizeof(int32_t);
+	spec_entries[12].size = sizeof(int32_t);
+
+	frag_spec_info.mapEntryCount = 12;
 	frag_spec_info.pMapEntries = spec_entries + 1;
-	frag_spec_info.dataSize = sizeof(int32_t) * 11;
+	frag_spec_info.dataSize = sizeof(int32_t) * 12;
 	frag_spec_info.pData = &frag_spec_data[0];
 	shader_stages[1].pSpecializationInfo = &frag_spec_info;
 
@@ -6207,6 +6317,35 @@ VkPipeline create_pipeline(const Vk_Pipeline_Def *def, renderPass_t renderPassIn
 		push_attr(0, 0, VK_FORMAT_R32G32B32A32_SFLOAT);
 		push_attr(1, 1, VK_FORMAT_R32G32_SFLOAT);
 		push_attr(2, 2, VK_FORMAT_R32G32B32A32_SFLOAT);
+		break;
+
+	case TYPE_LIGHTALL:
+		push_bind(0, sizeof(vec4_t));	 // xyz array
+		push_bind(1, sizeof(vkColor_t)); // color array
+		push_bind(2, sizeof(vec2_t));	 // st0 array
+		push_bind(3, sizeof(vec2_t));	 // st1 array
+		push_bind(5, sizeof(vec4_t));	 // normal array
+		push_bind(8, sizeof(vec4_t));	 // tangent array
+		push_bind(9, sizeof(vec4_t));	 // lightdir array
+		push_attr(0, 0, VK_FORMAT_R32G32B32A32_SFLOAT);
+		push_attr(1, 1, VK_FORMAT_R8G8B8A8_UNORM);
+		push_attr(2, 2, VK_FORMAT_R32G32_SFLOAT);
+		push_attr(3, 3, VK_FORMAT_R32G32_SFLOAT);
+		push_attr(5, 5, VK_FORMAT_R32G32B32A32_SFLOAT);
+		push_attr(8, 8, VK_FORMAT_R32G32B32A32_SFLOAT);
+		push_attr(9, 9, VK_FORMAT_R32G32B32A32_SFLOAT);
+		break;
+
+	case TYPE_LIGHTALL_DLIGHT:
+	case TYPE_LIGHTALL_DLIGHT_LINEAR:
+		push_bind(0, sizeof(vec4_t)); // xyz array
+		push_bind(1, sizeof(vec2_t)); // st0 array
+		push_bind(2, sizeof(vec4_t)); // normal array
+		push_bind(3, sizeof(vec4_t)); // tangent array
+		push_attr(0, 0, VK_FORMAT_R32G32B32A32_SFLOAT);
+		push_attr(1, 1, VK_FORMAT_R32G32_SFLOAT);
+		push_attr(2, 2, VK_FORMAT_R32G32B32A32_SFLOAT);
+		push_attr(3, 3, VK_FORMAT_R32G32B32A32_SFLOAT);
 		break;
 
 	case TYPE_MULTI_TEXTURE_MUL2_IDENTITY:
@@ -6673,6 +6812,9 @@ VkPipeline create_pipeline(const Vk_Pipeline_Def *def, renderPass_t renderPassIn
 
 	if (def->shader_type == TYPE_DOT)
 		create_info.layout = vk.pipeline_layout_storage;
+	else if (def->shader_type == TYPE_LIGHTALL || def->shader_type == TYPE_LIGHTALL_DLIGHT ||
+			 def->shader_type == TYPE_LIGHTALL_DLIGHT_LINEAR)
+		create_info.layout = vk.pipeline_layout_lightall;
 	else
 		create_info.layout = vk.pipeline_layout;
 
@@ -6955,7 +7097,7 @@ void vk_update_mvp(const float *m) {
 	vk.stats.push_size += sizeof(push_constants);
 }
 
-static VkBuffer shade_bufs[8];
+static VkBuffer shade_bufs[10];
 static int bind_base;
 static int bind_count;
 
@@ -7042,14 +7184,15 @@ void vk_bind_geometry(uint32_t flags) {
 	bind_base = -1;
 	bind_count = 0;
 
-	if ((flags & (TESS_XYZ | TESS_RGBA0 | TESS_ST0 | TESS_ST1 | TESS_ST2 | TESS_NNN | TESS_RGBA1 | TESS_RGBA2)) == 0)
+	if ((flags & (TESS_XYZ | TESS_RGBA0 | TESS_ST0 | TESS_ST1 | TESS_ST2 | TESS_NNN | TESS_RGBA1 | TESS_RGBA2 |
+				  TESS_TAN | TESS_LDIR)) == 0)
 		return;
 
 #ifdef USE_VBO
 	if (tess.vboIndex) {
 
 		shade_bufs[0] = shade_bufs[1] = shade_bufs[2] = shade_bufs[3] = shade_bufs[4] = shade_bufs[5] = shade_bufs[6] =
-			shade_bufs[7] = vk.vbo.vertex_buffer;
+			shade_bufs[7] = shade_bufs[8] = shade_bufs[9] = vk.vbo.vertex_buffer;
 
 		if (flags & TESS_XYZ) { // 0
 			vk.cmd->vbo_offset[0] = tess.shader->vboOffset + 0;
@@ -7068,6 +7211,9 @@ void vk_bind_geometry(uint32_t flags) {
 
 		if (flags & TESS_ST1) { // 3
 			vk.cmd->vbo_offset[3] = tess.shader->stages[tess.vboStage]->tex_offset[1];
+			vk_bind_index_attr(3);
+		} else if (flags & TESS_TAN) {
+			vk.cmd->vbo_offset[3] = tess.shader->stages[tess.vboStage]->tex_offset[0];
 			vk_bind_index_attr(3);
 		}
 
@@ -7091,14 +7237,30 @@ void vk_bind_geometry(uint32_t flags) {
 			vk_bind_index_attr(7);
 		}
 
-		qvkCmdBindVertexBuffers(vk.cmd->command_buffer, bind_base, bind_count, shade_bufs,
+		if (flags & TESS_TAN) { // 8
+			vk.cmd->vbo_offset[8] = tess.shader->needsTangent ? tess.shader->tangentOffset : tess.shader->normalOffset;
+			vk_bind_index_attr(8);
+			if (!(flags & TESS_LDIR)) {
+				vk.cmd->vbo_offset[9] =
+					tess.shader->needsLightDir ? tess.shader->lightdirOffset : tess.shader->normalOffset;
+				vk_bind_index_attr(9);
+			}
+		}
+
+		if (flags & TESS_LDIR) { // 9
+			vk.cmd->vbo_offset[9] =
+				tess.shader->needsLightDir ? tess.shader->lightdirOffset : tess.shader->normalOffset;
+			vk_bind_index_attr(9);
+		}
+
+		qvkCmdBindVertexBuffers(vk.cmd->command_buffer, bind_base, bind_count, shade_bufs + bind_base,
 								vk.cmd->vbo_offset + bind_base);
 
 	} else
 #endif // USE_VBO
 	{
 		shade_bufs[0] = shade_bufs[1] = shade_bufs[2] = shade_bufs[3] = shade_bufs[4] = shade_bufs[5] = shade_bufs[6] =
-			shade_bufs[7] = vk.cmd->vertex_buffer;
+			shade_bufs[7] = shade_bufs[8] = shade_bufs[9] = vk.cmd->vertex_buffer;
 
 		if (flags & TESS_XYZ) {
 			vk_bind_attr(0, sizeof(tess.xyz[0]), &tess.xyz[0]);
@@ -7114,6 +7276,9 @@ void vk_bind_geometry(uint32_t flags) {
 
 		if (flags & TESS_ST1) {
 			vk_bind_attr(3, sizeof(vec2_t), tess.svars.texcoordPtr[1]);
+		} else if (flags & TESS_TAN) {
+			vk.cmd->buf_offset[3] = vk.cmd->buf_offset[2];
+			vk_bind_index_attr(3);
 		}
 
 		if (flags & TESS_ST2) {
@@ -7132,7 +7297,48 @@ void vk_bind_geometry(uint32_t flags) {
 			vk_bind_attr(7, sizeof(vkColor_t), tess.svars.colors[2][0].rgba);
 		}
 
-		qvkCmdBindVertexBuffers(vk.cmd->command_buffer, bind_base, bind_count, shade_bufs,
+		if (flags & TESS_TAN) {
+			vk_bind_attr(8, sizeof(tess.tangent[0]), tess.tangent);
+			if (!(flags & TESS_LDIR)) {
+				vk.cmd->buf_offset[9] = vk.cmd->buf_offset[5];
+				vk_bind_index_attr(9);
+			}
+		}
+
+		if (flags & TESS_LDIR) {
+			vk_bind_attr(9, sizeof(tess.lightdir[0]), tess.lightdir);
+		}
+
+		qvkCmdBindVertexBuffers(vk.cmd->command_buffer, bind_base, bind_count, shade_bufs + bind_base,
+								vk.cmd->buf_offset + bind_base);
+	}
+}
+
+void vk_bind_lighting_tangent(int stage, int bundle) {
+	bind_base = -1;
+	bind_count = 0;
+
+#ifdef USE_VBO
+	if (tess.vboIndex) {
+		shade_bufs[0] = shade_bufs[1] = shade_bufs[2] = shade_bufs[3] = vk.vbo.vertex_buffer;
+
+		vk.cmd->vbo_offset[0] = tess.shader->vboOffset + 0;
+		vk.cmd->vbo_offset[1] = tess.shader->stages[stage]->tex_offset[bundle];
+		vk.cmd->vbo_offset[2] = tess.shader->normalOffset;
+		vk.cmd->vbo_offset[3] = tess.shader->needsTangent ? tess.shader->tangentOffset : tess.shader->normalOffset;
+
+		qvkCmdBindVertexBuffers(vk.cmd->command_buffer, 0, 4, shade_bufs, vk.cmd->vbo_offset + 0);
+	} else
+#endif // USE_VBO
+	{
+		shade_bufs[0] = shade_bufs[1] = shade_bufs[2] = shade_bufs[3] = vk.cmd->vertex_buffer;
+
+		vk_bind_attr(0, sizeof(tess.xyz[0]), &tess.xyz[0]);
+		vk_bind_attr(1, sizeof(vec2_t), tess.svars.texcoordPtr[bundle]);
+		vk_bind_attr(2, sizeof(tess.normal[0]), tess.normal);
+		vk_bind_attr(3, sizeof(tess.tangent[0]), tess.tangent);
+
+		qvkCmdBindVertexBuffers(vk.cmd->command_buffer, bind_base, bind_count, shade_bufs + bind_base,
 								vk.cmd->buf_offset + bind_base);
 	}
 }
@@ -7166,6 +7372,105 @@ void vk_bind_lighting(int stage, int bundle) {
 	}
 }
 
+static VkSampler vk_sampler_for_image(const image_t *image) {
+	Vk_Sampler_Def sampler_def;
+
+	Com_Memset(&sampler_def, 0, sizeof(sampler_def));
+	sampler_def.address_mode = image->wrapClampMode;
+
+	if (image->flags & IMGFLAG_MIPMAP) {
+		sampler_def.gl_mag_filter = gl_filter_max;
+		sampler_def.gl_min_filter = gl_filter_min;
+	} else {
+		sampler_def.gl_mag_filter = GL_LINEAR;
+		sampler_def.gl_min_filter = GL_LINEAR;
+		sampler_def.noAnisotropy = qtrue;
+	}
+
+	return vk_find_sampler(&sampler_def);
+}
+
+VkDescriptorSet vk_get_material_descriptor(const image_t *diffuse, const image_t *lightmap, const image_t *normal,
+										   const image_t *deluxe, const image_t *specular, const image_t *fog,
+										   const image_t *shadow) {
+	const image_t *imgs[7];
+	VkDescriptorSetAllocateInfo alloc_info;
+	VkDescriptorImageInfo image_infos[7];
+	VkWriteDescriptorSet writes[7];
+	VkDescriptorSet descriptor;
+	vk_material_set_t *entry;
+	int i;
+
+	imgs[0] = diffuse ? diffuse : tr.whiteImage;
+	imgs[1] = lightmap ? lightmap : tr.whiteImage;
+	imgs[2] = normal ? normal : tr.flatNormalImage;
+	imgs[3] = deluxe ? deluxe : tr.flatNormalImage;
+	imgs[4] = specular ? specular : tr.whiteImage;
+	imgs[5] = fog ? fog : tr.fogImage;
+	imgs[6] = shadow ? shadow : tr.whiteImage;
+
+	for (i = 0; i < vk_world.num_material_sets; i++) {
+		entry = &vk_world.material_sets[i];
+		if (entry->diffuse == imgs[0] && entry->lightmap == imgs[1] && entry->normal == imgs[2] &&
+			entry->deluxe == imgs[3] && entry->specular == imgs[4] && entry->fog == imgs[5] &&
+			entry->shadow == imgs[6]) {
+			return entry->descriptor;
+		}
+	}
+
+	if (vk_world.num_material_sets >= MAX_VK_MATERIAL_SETS) {
+		ri.Printf(PRINT_WARNING, "WARNING: MAX_VK_MATERIAL_SETS (%d) reached\n", MAX_VK_MATERIAL_SETS);
+		return vk_world.material_sets[0].descriptor;
+	}
+
+	alloc_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+	alloc_info.pNext = NULL;
+	alloc_info.descriptorPool = vk.descriptor_pool;
+	alloc_info.descriptorSetCount = 1;
+	alloc_info.pSetLayouts = &vk.set_layout_material;
+
+	VK_CHECK(qvkAllocateDescriptorSets(vk.device, &alloc_info, &descriptor));
+
+	for (i = 0; i < 7; i++) {
+		image_infos[i].sampler = vk_sampler_for_image(imgs[i]);
+		image_infos[i].imageView = imgs[i]->view;
+		image_infos[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+		writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		writes[i].pNext = NULL;
+		writes[i].dstSet = descriptor;
+		writes[i].dstBinding = (uint32_t)i;
+		writes[i].dstArrayElement = 0;
+		writes[i].descriptorCount = 1;
+		writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		writes[i].pImageInfo = &image_infos[i];
+		writes[i].pBufferInfo = NULL;
+		writes[i].pTexelBufferView = NULL;
+	}
+
+	qvkUpdateDescriptorSets(vk.device, ARRAY_LEN(writes), writes, 0, NULL);
+
+	entry = &vk_world.material_sets[vk_world.num_material_sets++];
+	entry->diffuse = imgs[0];
+	entry->lightmap = imgs[1];
+	entry->normal = imgs[2];
+	entry->deluxe = imgs[3];
+	entry->specular = imgs[4];
+	entry->fog = imgs[5];
+	entry->shadow = imgs[6];
+	entry->descriptor = descriptor;
+
+	return descriptor;
+}
+
+void vk_bind_material_descriptor(VkDescriptorSet descriptor) {
+	if (vk.cmd->material_descriptor != descriptor) {
+		qvkCmdBindDescriptorSets(vk.cmd->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.pipeline_layout_lightall,
+								 1, 1, &descriptor, 0, NULL);
+		vk.cmd->material_descriptor = descriptor;
+	}
+}
+
 void vk_reset_descriptor(int index) {
 	vk.cmd->descriptor_set.current[index] = VK_NULL_HANDLE;
 }
@@ -7185,12 +7490,25 @@ void vk_update_descriptor_offset(int index, uint32_t offset) {
 static void vk_bind_descriptor_sets(void) {
 	uint32_t offsets[2], offset_count;
 	uint32_t start, end, count, i;
+	VkPipelineLayout layout = vk.cmd->active_pipeline_layout ? vk.cmd->active_pipeline_layout : vk.pipeline_layout;
 
 	start = vk.cmd->descriptor_set.start;
 	if (start == ~0U)
 		return;
 
 	end = vk.cmd->descriptor_set.end;
+
+	if (layout == vk.pipeline_layout_lightall) {
+		if (start == VK_DESC_UNIFORM) {
+			uint32_t ubo_offset = vk.cmd->descriptor_set.offset[0];
+			qvkCmdBindDescriptorSets(vk.cmd->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+									 vk.pipeline_layout_lightall, 0, 1, &vk.cmd->descriptor_set.current[0], 1,
+									 &ubo_offset);
+		}
+		vk.cmd->descriptor_set.end = 0;
+		vk.cmd->descriptor_set.start = ~0U;
+		return;
+	}
 
 	offset_count = 0;
 	if (/*start == VK_DESC_STORAGE || */ start == VK_DESC_UNIFORM) { // uniform offset or storage offset
@@ -7228,6 +7546,8 @@ void vk_set_color_mask(qboolean r, qboolean g, qboolean b, qboolean a) {
 
 void vk_bind_pipeline(uint32_t pipeline) {
 	VkPipeline vkpipe;
+	Vk_Shader_Type stype;
+	VkPipelineLayout new_layout;
 
 	if (vk.color_write_mask !=
 		(VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT)) {
@@ -7237,6 +7557,34 @@ void vk_bind_pipeline(uint32_t pipeline) {
 			def.color_mask = (uint8_t)(0x10 | (vk.color_write_mask & 0x0F));
 			pipeline = vk_find_pipeline_ext(0, &def, qfalse);
 		}
+	}
+
+	stype = vk.pipelines[pipeline].def.shader_type;
+	if (stype == TYPE_LIGHTALL || stype == TYPE_LIGHTALL_DLIGHT || stype == TYPE_LIGHTALL_DLIGHT_LINEAR) {
+		new_layout = vk.pipeline_layout_lightall;
+	} else if (stype == TYPE_DOT) {
+		new_layout = vk.pipeline_layout_storage;
+	} else {
+		new_layout = vk.pipeline_layout;
+	}
+
+	if (new_layout != vk.cmd->active_pipeline_layout) {
+		if (new_layout == vk.pipeline_layout_lightall) {
+			vk.cmd->material_descriptor = VK_NULL_HANDLE;
+		} else if (new_layout == vk.pipeline_layout) {
+			uint32_t s;
+			for (s = 1; s < ARRAY_LEN(vk.cmd->descriptor_set.current); s++) {
+				if (vk.cmd->descriptor_set.current[s] != VK_NULL_HANDLE) {
+					if (s < vk.cmd->descriptor_set.start) {
+						vk.cmd->descriptor_set.start = s;
+					}
+					if (s > vk.cmd->descriptor_set.end) {
+						vk.cmd->descriptor_set.end = s;
+					}
+				}
+			}
+		}
+		vk.cmd->active_pipeline_layout = new_layout;
 	}
 
 	vkpipe = vk_gen_pipeline(pipeline);
@@ -7578,6 +7926,8 @@ void vk_begin_frame(void) {
 
 	Com_Memset(&vk.cmd->descriptor_set, 0, sizeof(vk.cmd->descriptor_set));
 	vk.cmd->descriptor_set.start = ~0U;
+	vk.cmd->material_descriptor = VK_NULL_HANDLE;
+	vk.cmd->active_pipeline_layout = VK_NULL_HANDLE;
 	// vk.cmd->descriptor_set.end = 0;
 
 	Com_Memset(&vk.cmd->scissor_rect, 0, sizeof(vk.cmd->scissor_rect));

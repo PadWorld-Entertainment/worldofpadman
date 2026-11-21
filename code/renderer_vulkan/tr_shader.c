@@ -2362,6 +2362,10 @@ static int CollapseMultitexture(unsigned int st0bits, shaderStage_t *st0, shader
 		return 0;
 	}
 
+	if (st0->isLightall || st1->isLightall) {
+		return 0;
+	}
+
 	if (st0->depthFragment || (st0->stateBits & GLS_ATEST_BITS)) {
 		return 0;
 	}
@@ -2562,6 +2566,12 @@ static void FindLightingStage(const int stage) {
 
 	if (shader.isSky || (shader.surfaceFlags &
 						 (SURF_NODLIGHT | SURF_SKY)) /* || shader.sort == SS_ENVIRONMENT || shader.sort >= SS_FOG */) {
+		return;
+	}
+
+	if (stages[0].active && stages[0].isLightall && stages[0].bundle[0].image[0] != NULL) {
+		shader.lightingStage = 0;
+		stages[0].bundle[0].dlight = 1;
 		return;
 	}
 
@@ -3191,6 +3201,234 @@ static void DetectNeeds(void) {
 	}
 }
 
+static int StripAuxiliaryMaterialStages(int numStages) {
+	int i, writeIdx = 0;
+
+	for (i = 0; i < numStages && i < MAX_SHADER_STAGES; i++) {
+		if (!stages[i].active) {
+			break;
+		}
+		if (stages[i].type == ST_NORMALMAP || stages[i].type == ST_NORMALPARALLAXMAP ||
+			stages[i].type == ST_SPECULARMAP) {
+			stages[i].active = qfalse;
+			continue;
+		}
+		if (writeIdx != i) {
+			stages[writeIdx] = stages[i];
+		}
+		writeIdx++;
+	}
+	for (i = writeIdx; i < MAX_SHADER_STAGES; i++) {
+		Com_Memset(&stages[i], 0, sizeof(stages[i]));
+	}
+	return writeIdx;
+}
+
+static int CollapseStagesToLightall(int numStages) {
+	int j;
+	int lightmapIdx = -1;
+	int normalIdx = -1;
+	int specIdx = -1;
+	qboolean isParallax = qfalse;
+	uint32_t lightallFlags = 0;
+	image_t *diffuseImg;
+	image_t *normalImg = NULL;
+	image_t *specImg = NULL;
+	vec4_t normScale;
+	vec4_t specScale;
+
+	if (shader.isSky || r_vertexLight->integer || numStages <= 0) {
+		return StripAuxiliaryMaterialStages(numStages);
+	}
+
+	if (!r_normalMapping->integer && !r_specularMapping->integer && !r_deluxeMapping->integer) {
+		return StripAuxiliaryMaterialStages(numStages);
+	}
+
+	// If stage 0 is a lightmap and stage 1 is a multiplicatively blended diffuse pass, swap them
+	// so stage 0 holds the diffuse map + opaque stateBits and stage 1 holds the lightmap.
+	if (numStages >= 2 && stages[0].active && stages[1].active &&
+		stages[0].bundle[0].lightmap != LIGHTMAP_INDEX_NONE &&
+		stages[1].bundle[0].lightmap == LIGHTMAP_INDEX_NONE &&
+		(stages[1].type == ST_COLORMAP || stages[1].type == ST_DIFFUSEMAP)) {
+		const unsigned blendBits = stages[1].stateBits & GLS_BLEND_BITS;
+		if (blendBits == (GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO) ||
+			blendBits == (GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR)) {
+			const unsigned stateBits0 = stages[0].stateBits;
+			const unsigned stateBits1 = stages[1].stateBits;
+			shaderStage_t tmp = stages[0];
+			stages[0] = stages[1];
+			stages[1] = tmp;
+			stages[0].stateBits = (stateBits0 & ~GLS_BLEND_BITS) | (stateBits1 & GLS_ATEST_BITS);
+			stages[1].stateBits = (stateBits1 & ~GLS_ATEST_BITS) | (GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO);
+			stages[1].stateBits &= ~GLS_DEPTHMASK_TRUE;
+		}
+	}
+
+	if (!stages[0].active || (stages[0].type != ST_COLORMAP && stages[0].type != ST_DIFFUSEMAP) ||
+		stages[0].bundle[0].lightmap != LIGHTMAP_INDEX_NONE || stages[0].depthFragment) {
+		return StripAuxiliaryMaterialStages(numStages);
+	}
+
+	if (stages[0].bundle[0].alphaGen == AGEN_LIGHTING_SPECULAR || stages[0].bundle[0].alphaGen == AGEN_PORTAL) {
+		return StripAuxiliaryMaterialStages(numStages);
+	}
+
+	if ((stages[0].stateBits & GLS_BLEND_BITS) != 0 && (stages[0].stateBits & GLS_ATEST_BITS) == 0) {
+		return StripAuxiliaryMaterialStages(numStages);
+	}
+
+	for (j = 1; j < numStages && j < MAX_SHADER_STAGES; j++) {
+		shaderStage_t *st = &stages[j];
+		if (!st->active) {
+			break;
+		}
+		if (st->type == ST_NORMALMAP) {
+			if (normalIdx < 0) {
+				normalIdx = j;
+			}
+		} else if (st->type == ST_NORMALPARALLAXMAP) {
+			if (normalIdx < 0) {
+				normalIdx = j;
+				isParallax = qtrue;
+			}
+		} else if (st->type == ST_SPECULARMAP) {
+			if (specIdx < 0) {
+				specIdx = j;
+			}
+		} else if (lightmapIdx < 0 && st->bundle[0].lightmap != LIGHTMAP_INDEX_NONE) {
+			const unsigned blendBits = st->stateBits & GLS_BLEND_BITS;
+			if (blendBits == (GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO) ||
+				blendBits == (GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR)) {
+				lightmapIdx = j;
+			}
+		}
+	}
+
+	if (lightmapIdx > 0) {
+		lightallFlags |= LIGHTALL_LIGHTMAP;
+		if (r_deluxeMapping->integer && tr.worldDeluxeMapping && shader.lightmapIndex >= 0 &&
+			shader.lightmapIndex < tr.numLightmaps && tr.deluxemaps != NULL) {
+			lightallFlags |= LIGHTALL_DELUXEMAP;
+		}
+	} else if (stages[0].bundle[0].rgbGen == CGEN_LIGHTING_DIFFUSE) {
+		lightallFlags |= LIGHTALL_LIGHT_VECTOR;
+	} else if (stages[0].bundle[0].rgbGen == CGEN_VERTEX || stages[0].bundle[0].rgbGen == CGEN_VERTEX_LIT ||
+			   stages[0].bundle[0].rgbGen == CGEN_EXACT_VERTEX ||
+			   stages[0].bundle[0].rgbGen == CGEN_EXACT_VERTEX_LIT) {
+		lightallFlags |= LIGHTALL_LIGHT_VERTEX;
+	}
+
+	if (lightallFlags == 0) {
+		return StripAuxiliaryMaterialStages(numStages);
+	}
+
+	diffuseImg = stages[0].bundle[0].image[0];
+	Vector4Copy(stages[0].normalScale, normScale);
+	Vector4Copy(stages[0].specularScale, specScale);
+
+	if (r_normalMapping->integer) {
+		if (normalIdx > 0) {
+			normalImg = stages[normalIdx].bundle[0].image[0];
+			Vector4Copy(stages[normalIdx].normalScale, normScale);
+			if (isParallax && r_parallaxMapping->integer) {
+				lightallFlags |= LIGHTALL_PARALLAXMAP;
+			}
+		} else if (diffuseImg != NULL && diffuseImg->imgName[0] != '*' && diffuseImg != tr.whiteImage &&
+				   diffuseImg != tr.defaultImage) {
+			char baseName[MAX_QPATH];
+			char testName[MAX_QPATH];
+			const imgFlags_t normalFlags = IMGFLAG_MIPMAP | IMGFLAG_PICMIP | IMGFLAG_NOLIGHTSCALE | IMGFLAG_NORMALMAP |
+										   (diffuseImg->flags & IMGFLAG_CLAMPTOEDGE);
+
+			COM_StripExtension(diffuseImg->imgName, baseName, sizeof(baseName));
+			Com_sprintf(testName, sizeof(testName), "%s_nh", baseName);
+			normalImg = R_FindImageFile(testName, normalFlags);
+			if (normalImg != NULL) {
+				if (r_parallaxMapping->integer) {
+					lightallFlags |= LIGHTALL_PARALLAXMAP;
+				}
+			} else {
+				Com_sprintf(testName, sizeof(testName), "%s_n", baseName);
+				normalImg = R_FindImageFile(testName, normalFlags);
+			}
+			if (normalImg == NULL && r_genNormalMaps->integer) {
+				normalImg = R_FindOrCreateNormalMap(diffuseImg);
+			}
+		}
+		if (normalImg != NULL) {
+			lightallFlags |= LIGHTALL_NORMALMAP;
+		}
+	}
+
+	if (r_specularMapping->integer) {
+		if (specIdx > 0) {
+			specImg = stages[specIdx].bundle[0].image[0];
+			Vector4Copy(stages[specIdx].specularScale, specScale);
+		} else if (diffuseImg != NULL && diffuseImg->imgName[0] != '*' && diffuseImg != tr.whiteImage &&
+				   diffuseImg != tr.defaultImage) {
+			char baseName[MAX_QPATH];
+			char testName[MAX_QPATH];
+			const imgFlags_t specFlags =
+				IMGFLAG_MIPMAP | IMGFLAG_PICMIP | IMGFLAG_NOLIGHTSCALE | (diffuseImg->flags & IMGFLAG_CLAMPTOEDGE);
+
+			COM_StripExtension(diffuseImg->imgName, baseName, sizeof(baseName));
+			Com_sprintf(testName, sizeof(testName), "%s_s", baseName);
+			specImg = R_FindImageFile(testName, specFlags);
+			if (specImg != NULL) {
+				Vector4Set(specScale, 1.0f, 1.0f, 1.0f, 1.0f);
+			}
+		}
+		if (specImg != NULL) {
+			lightallFlags |= LIGHTALL_SPECULARMAP;
+		}
+	}
+
+	if (!(lightallFlags & (LIGHTALL_NORMALMAP | LIGHTALL_PARALLAXMAP | LIGHTALL_SPECULARMAP | LIGHTALL_DELUXEMAP))) {
+		return StripAuxiliaryMaterialStages(numStages);
+	}
+
+	stages[0].isLightall = qtrue;
+	stages[0].lightallFlags = lightallFlags;
+	stages[0].normalMap = normalImg;
+	stages[0].specularMap = specImg;
+
+	if (normScale[0] == 0.0f && normScale[1] == 0.0f) {
+		normScale[0] = 1.0f;
+		normScale[1] = 1.0f;
+		normScale[2] = 1.0f;
+	}
+	if (specScale[0] == 0.0f && specScale[1] == 0.0f && specScale[2] == 0.0f && specScale[3] == 0.0f) {
+		Vector4Set(specScale, 1.0f, 1.0f, 1.0f, 1.0f);
+	}
+	Vector4Copy(normScale, stages[0].normalScale);
+	Vector4Copy(specScale, stages[0].specularScale);
+
+	if (lightmapIdx > 0) {
+		stages[0].bundle[1] = stages[lightmapIdx].bundle[0];
+		stages[0].numTexBundles = 2;
+		stages[lightmapIdx].active = qfalse;
+		if (lightallFlags & LIGHTALL_DELUXEMAP) {
+			stages[0].deluxeMap = tr.deluxemaps[shader.lightmapIndex];
+		}
+	}
+
+	if (normalIdx > 0) {
+		stages[normalIdx].active = qfalse;
+	}
+	if (specIdx > 0) {
+		stages[specIdx].active = qfalse;
+	}
+
+	shader.needsNormal = qtrue;
+	shader.needsTangent = qtrue;
+	if ((lightallFlags & LIGHTALL_LIGHT_VERTEX) && !(lightallFlags & LIGHTALL_DELUXEMAP)) {
+		shader.needsLightDir = qtrue;
+	}
+
+	return StripAuxiliaryMaterialStages(numStages);
+}
+
 /*
 =========================
 FinishShader
@@ -3247,11 +3485,9 @@ static shader_t *FinishShader(void) {
 		}
 
 		//
-		// ditch this stage if it's detail and detail textures are disabled,
-		// or if it is an auxiliary GL2 material map stage not yet handled by lightall
+		// ditch this stage if it's detail and detail textures are disabled
 		//
-		if ((pStage->isDetail && !r_detailTextures->integer) || pStage->type == ST_NORMALMAP ||
-			pStage->type == ST_NORMALPARALLAXMAP || pStage->type == ST_SPECULARMAP) {
+		if (pStage->isDetail && !r_detailTextures->integer) {
 			int index;
 
 			for (index = stage + 1; index < MAX_SHADER_STAGES; index++) {
@@ -3408,6 +3644,8 @@ static shader_t *FinishShader(void) {
 		stages[i].numTexBundles = 1;
 	}
 
+	stage = CollapseStagesToLightall(stage);
+
 #ifdef USE_PMLIGHT
 	FindLightingStage(stage);
 #endif
@@ -3519,7 +3757,21 @@ static shader_t *FinishShader(void) {
 			shaderStage_t *pStage = &stages[i];
 			def.state_bits = pStage->stateBits;
 
-			if (pStage->mtEnv3) {
+			if (pStage->isLightall) {
+				pStage->tessFlags = TESS_RGBA0 | TESS_ST0 | TESS_NNN | TESS_TAN;
+				if (pStage->lightallFlags & LIGHTALL_LIGHTMAP) {
+					pStage->tessFlags |= TESS_ST1;
+				}
+				if (shader.needsLightDir) {
+					pStage->tessFlags |= TESS_LDIR;
+				}
+				shader.tessFlags |= TESS_NNN | TESS_VPOS | TESS_TAN;
+				if (shader.needsLightDir) {
+					shader.tessFlags |= TESS_LDIR;
+				}
+				def.shader_type = TYPE_LIGHTALL;
+				def.lightall_flags = pStage->lightallFlags;
+			} else if (pStage->mtEnv3) {
 				switch (pStage->mtEnv3) {
 				case GL_MODULATE:
 					pStage->tessFlags = TESS_RGBA0 | TESS_ST0 | TESS_ST1 | TESS_ST2;

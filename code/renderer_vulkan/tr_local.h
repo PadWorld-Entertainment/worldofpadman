@@ -403,6 +403,12 @@ typedef struct {
 	vec4_t normalScale;
 	vec4_t specularScale;
 
+	qboolean isLightall;
+	uint32_t lightallFlags;
+	image_t *normalMap;
+	image_t *deluxeMap;
+	image_t *specularMap;
+
 	uint32_t tessFlags;
 	uint32_t numTexBundles;
 
@@ -483,6 +489,8 @@ typedef struct shader_s {
 	qboolean needsNormal; // not all shaders will need all data to be gathered
 	// qboolean	needsST1;
 	qboolean needsST2;
+	qboolean needsTangent;
+	qboolean needsLightDir;
 	// qboolean	needsColor;
 
 	int numDeforms;
@@ -505,6 +513,8 @@ typedef struct shader_s {
 	int iboOffset;
 	int vboOffset;
 	int normalOffset;
+	int tangentOffset;
+	int lightdirOffset;
 	int numIndexes;
 	int numVertexes;
 	int curVertexes;
@@ -1181,6 +1191,7 @@ typedef struct {
 	image_t *blackImage;
 	image_t *whiteImage;		 // full of 0xff
 	image_t *identityLightImage; // full of tr.identityLightByte
+	image_t *flatNormalImage;	 // (128, 128, 255, 255) flat tangent-space normal
 
 	shader_t *defaultShader;
 	shader_t *whiteShader;
@@ -1194,6 +1205,7 @@ typedef struct {
 	int numLightmaps;
 	image_t **lightmaps;
 	image_t **deluxemaps;
+	qboolean worldDeluxeMapping;
 
 	qboolean mergeLightmaps;
 	float lightmapOffset[2]; // current shader lightmap offset
@@ -1340,6 +1352,18 @@ extern cvar_t *r_baseParallax;
 extern cvar_t *r_baseSpecular;
 extern cvar_t *r_baseGloss;
 extern cvar_t *r_parallaxMapping;
+extern cvar_t *r_parallaxMapOffset;
+extern cvar_t *r_parallaxMapShadows;
+extern cvar_t *r_normalMapping;
+extern cvar_t *r_specularMapping;
+extern cvar_t *r_deluxeMapping;
+extern cvar_t *r_deluxeSpecular;
+extern cvar_t *r_glossType;
+extern cvar_t *r_floatLightmap;
+extern cvar_t *r_genNormalMaps;
+extern cvar_t *r_imageUpsample;
+extern cvar_t *r_imageUpsampleMaxSize;
+extern cvar_t *r_imageUpsampleType;
 extern cvar_t *r_pbr;
 
 extern cvar_t *r_dlightBacks; // dlight non-facing surfaces for continuity
@@ -1581,6 +1605,8 @@ typedef struct shaderCommands_s {
 	glIndex_t indexes[SHADER_MAX_INDEXES] QALIGN(16);
 	vec4_t xyz[SHADER_MAX_VERTEXES * 2] QALIGN(16); // 2x needed for shadows
 	vec4_t normal[SHADER_MAX_VERTEXES] QALIGN(16);
+	vec4_t tangent[SHADER_MAX_VERTEXES] QALIGN(16);
+	vec4_t lightdir[SHADER_MAX_VERTEXES] QALIGN(16);
 	vec2_t texCoords[2][SHADER_MAX_VERTEXES] QALIGN(16);
 	vec2_t texCoords00[SHADER_MAX_VERTEXES] QALIGN(16);
 	vkColor_t vertexColors[SHADER_MAX_VERTEXES] QALIGN(16);
@@ -1987,6 +2013,9 @@ extern void VBO_Flush(void);
 #endif
 
 int R_GetLightmapCoords(const int lightmapIndex, float *x, float *y);
+void R_CalcTessTangents(void);
+void R_CalcTessLightDir(void);
+image_t *R_FindOrCreateNormalMap(const image_t *diffuseImg);
 
 void R_LoadDDS(const char *filename, byte **pic, int *width, int *height, VkFormat *picFormat, int *numMips,
 			   int *dataSize);

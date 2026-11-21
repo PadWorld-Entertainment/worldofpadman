@@ -230,10 +230,17 @@ static qboolean isStaticShader(shader_t *shader) {
 	if (i == 0)
 		return qfalse;
 
+	if (shader->needsTangent)
+		svarsSize += sizeof(vec4_t);
+	if (shader->needsLightDir)
+		svarsSize += sizeof(vec4_t);
+
 	shader->isStaticShader = qtrue;
 
 	// TODO: alloc separate structure?
 	shader->svarsSize = svarsSize;
+	shader->tangentOffset = 0;
+	shader->lightdirOffset = 0;
 	shader->iboOffset = -1;
 	shader->vboOffset = -1;
 	shader->curIndexes = 0;
@@ -267,8 +274,22 @@ static void VBO_AddGeometry(vbo_t *vbo, vbo_item_t *vi, shaderCommands_t *input)
 		// go to normals offset
 		input->shader->normalOffset = input->shader->vboOffset + input->shader->numVertexes * sizeof(input->xyz[0]);
 
-		// go to first color offset
+		// go to optional tangent / lightdir / first color offset
 		offs = input->shader->normalOffset + input->shader->numVertexes * sizeof(input->normal[0]);
+
+		if (input->shader->needsTangent) {
+			input->shader->tangentOffset = offs;
+			offs += input->shader->numVertexes * sizeof(input->tangent[0]);
+		} else {
+			input->shader->tangentOffset = 0;
+		}
+
+		if (input->shader->needsLightDir) {
+			input->shader->lightdirOffset = offs;
+			offs += input->shader->numVertexes * sizeof(input->lightdir[0]);
+		} else {
+			input->shader->lightdirOffset = 0;
+		}
 
 		for (i = 0; i < MAX_VBO_STAGES; i++) {
 			shaderStage_t *pStage = input->xstages[i];
@@ -370,6 +391,24 @@ static void VBO_AddGeometry(vbo_t *vbo, vbo_item_t *vi, shaderCommands_t *input)
 	// Com_Printf( "v offs=%i size=%i\n", offs, size );
 	memcpy(vbo->vbo_buffer + offs, input->normal, size);
 
+	if (input->shader->needsTangent) {
+		offs = input->shader->tangentOffset + input->shader->curVertexes * sizeof(input->tangent[0]);
+		size = input->numVertexes * sizeof(input->tangent[0]);
+		if (offs + size > vbo->vbo_size) {
+			ri.Error(ERR_DROP, "Tangents overflow");
+		}
+		memcpy(vbo->vbo_buffer + offs, input->tangent, size);
+	}
+
+	if (input->shader->needsLightDir) {
+		offs = input->shader->lightdirOffset + input->shader->curVertexes * sizeof(input->lightdir[0]);
+		size = input->numVertexes * sizeof(input->lightdir[0]);
+		if (offs + size > vbo->vbo_size) {
+			ri.Error(ERR_DROP, "LightDir overflow");
+		}
+		memcpy(vbo->vbo_buffer + offs, input->lightdir, size);
+	}
+
 	vi->num_indexes += input->numIndexes;
 	vi->num_vertexes += input->numVertexes;
 }
@@ -393,6 +432,13 @@ void VBO_PushData(int itemIndex, shaderCommands_t *input) {
 	vbo_t *vbo = &world_vbo;
 	vbo_item_t *vi = vbo->items + itemIndex;
 	int i;
+
+	if (input->shader->needsTangent) {
+		R_CalcTessTangents();
+	}
+	if (input->shader->needsLightDir) {
+		R_CalcTessLightDir();
+	}
 
 	VBO_AddGeometry(vbo, vi, input);
 

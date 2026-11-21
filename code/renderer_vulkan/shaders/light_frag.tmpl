@@ -6,18 +6,32 @@ layout(set = 0, binding = 0) uniform UBO {
 	vec4 lightPos;	  // vertex: light origin
 	vec4 lightColor;  // fragment: rgb + 1/(r*r)
 	vec4 lightVector; // fragment: linear dynamic light
-#ifdef USE_FOG
+#if defined(USE_FOG) || defined(USE_MATERIAL)
 	// fog parameters:
 	vec4 fogDistanceVector; // vertex
 	vec4 fogDepthVector;	// vertex
 	vec4 fogEyeT;			// vertex
 	vec4 fogColor;			// fragment
 #endif
+#ifdef USE_MATERIAL
+	vec4 normalScale;
+	vec4 specularScale;
+	vec4 directedLight;
+	vec4 ambientLight;
+	vec4 lightDir;
+#endif
 };
 
+#ifdef USE_MATERIAL
+layout(set = 1, binding = 0) uniform sampler2D texture0;
+layout(set = 1, binding = 2) uniform sampler2D normalMap;
+layout(set = 1, binding = 4) uniform sampler2D specularMap;
+layout(set = 1, binding = 5) uniform sampler2D fogtexture;
+#else
 layout(set = 1, binding = 0) uniform sampler2D texture0;
 #ifdef USE_FOG
 layout(set = 2, binding = 0) uniform sampler2D fogtexture;
+#endif
 #endif
 
 layout(location = 0) centroid in vec2 frag_tex_coord;
@@ -26,6 +40,9 @@ layout(location = 2) in vec4 L; // object-space light vector
 layout(location = 3) in vec4 V; // object-space view vector
 #ifdef USE_FOG
 layout(location = 4) in vec2 fog_tex_coord;
+#endif
+#ifdef USE_MATERIAL
+layout(location = 5) in vec4 T; // object-space tangent + handedness
 #endif
 
 layout(location = 0) out vec4 out_color;
@@ -36,6 +53,9 @@ layout(constant_id = 1) const float alpha_test_value = 0.0;
 layout(constant_id = 3) const int alpha_to_coverage = 0;
 // layout (constant_id = 4) const int color_mode = 0;
 layout(constant_id = 5) const int abs_light = 0;
+#ifdef USE_MATERIAL
+layout(constant_id = 11) const int lightall_flags = 0;
+#endif
 
 float CorrectAlpha(float threshold, float alpha, vec2 tc) {
 	ivec2 ts = textureSize(texture0, 0);
@@ -103,23 +123,50 @@ void main() {
 	base.xyz = base.xyz * (1.0 - fog.a);
 #endif
 
+	vec3 surfN = length(N) > 1e-5 ? normalize(N) : vec3(0.0, 0.0, 1.0);
+#ifdef USE_MATERIAL
+	if ((lightall_flags & 8) != 0) {
+		vec3 tanV = length(T.xyz) > 1e-5 ? normalize(T.xyz) : vec3(1.0, 0.0, 0.0);
+		tanV = length(tanV - surfN * dot(surfN, tanV)) > 1e-5 ? normalize(tanV - surfN * dot(surfN, tanV)) : tanV;
+		vec3 bitanV = cross(surfN, tanV) * (T.w < 0.0 ? -1.0 : 1.0);
+		vec3 nTS = texture(normalMap, frag_tex_coord).xyz * 2.0 - 1.0;
+		nTS.xy *= normalScale.xy;
+		nTS.z = sqrt(max(1.0 - clamp(dot(nTS.xy, nTS.xy), 0.0, 0.9999), 0.0));
+		surfN = normalize(mat3(tanV, bitanV, surfN) * nTS);
+	}
+#endif
+
 	// Lambertian diffuse reflection term (N.L)
-	float diffuse = dot(N, nL);
+	float diffuse = dot(surfN, nL);
 
 	// specular reflection term (N.H)
-	float specFactor = dot(N, normalize(nL + nV));
+	float specFactor = max(dot(surfN, normalize(nL + nV)), 0.0);
 
 	if (abs_light != 0) {
 		// make sure that light and eye vectors are on the same plane side
-		if (diffuse * dot(N, nV) <= 0)
+		if (diffuse * dot(surfN, nV) <= 0)
 			discard;
 
 		diffuse = abs(diffuse);
 		specFactor = abs(specFactor);
 	}
 
+	diffuse = max(diffuse, 0.0);
+
+#ifdef USE_MATERIAL
+	vec4 spec;
+	if ((lightall_flags & 64) != 0) {
+		vec4 specTex = texture(specularMap, frag_tex_coord) * specularScale;
+		float shininess = mix(8.0, 128.0, clamp(specTex.a, 0.0, 1.0));
+		spec = vec4(specTex.rgb * pow(specFactor, shininess), 0.0);
+	} else {
+		spec = vec4(pow(specFactor, 10.0) * 0.25) * base * 0.8;
+	}
+	out_color = (base * vec4(diffuse) + spec) * vec4(intens, 1.0);
+#else
 	// float spec = pow(specFactor, 8.0) * 0.25;
 	vec4 spec = vec4(pow(specFactor, 10.0) * 0.25) * base * 0.8;
 
 	out_color = (base * vec4(diffuse) + spec) * vec4(intens, 1.0);
+#endif
 }

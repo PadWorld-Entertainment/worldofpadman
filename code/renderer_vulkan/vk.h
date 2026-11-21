@@ -132,7 +132,11 @@ typedef enum {
 	TYPE_BLEND3_DST_COLOR_SRC_ALPHA,
 	TYPE_BLEND3_DST_COLOR_SRC_ALPHA_ENV,
 
-	TYPE_GENERIC_END = TYPE_BLEND3_MIX_ONE_MINUS_ALPHA_ENV
+	TYPE_GENERIC_END = TYPE_BLEND3_MIX_ONE_MINUS_ALPHA_ENV,
+
+	TYPE_LIGHTALL = TYPE_BLEND3_DST_COLOR_SRC_ALPHA_ENV + 1,
+	TYPE_LIGHTALL_DLIGHT,
+	TYPE_LIGHTALL_DLIGHT_LINEAR
 
 } Vk_Shader_Type;
 
@@ -181,6 +185,7 @@ typedef struct {
 		byte alpha;
 	} color;
 	uint8_t color_mask; // 0 = default all RGBA, 0x10 | VkColorComponentFlags = explicit mask
+	uint32_t lightall_flags;
 } Vk_Pipeline_Def;
 
 typedef struct VK_Pipeline {
@@ -207,7 +212,22 @@ typedef struct vkUniform_s {
 	vec4_t fogDepthVector;	  // vertex
 	vec4_t fogEyeT;			  // vertex
 	vec4_t fogColor;		  // fragment
+	// lightall material & lighting parameters (appended after first 128 bytes):
+	vec4_t normalScale;	   // xy = normal strength, z = 1, w = parallax depth
+	vec4_t specularScale;  // rgb = specular / (smoothness, metal), a = gloss
+	vec4_t directedLight;  // xyz = entity directed light (0..1), w = deluxeSpecular
+	vec4_t ambientLight;   // xyz = entity ambient light (0..1), w = parallaxMapOffset
+	vec4_t lightDir;	   // xyz = entity light direction (object space), w = 0
 } vkUniform_t;
+
+#define LIGHTALL_LIGHTMAP (1u << 0)
+#define LIGHTALL_LIGHT_VECTOR (1u << 1)
+#define LIGHTALL_LIGHT_VERTEX (1u << 2)
+#define LIGHTALL_NORMALMAP (1u << 3)
+#define LIGHTALL_PARALLAXMAP (1u << 4)
+#define LIGHTALL_DELUXEMAP (1u << 5)
+#define LIGHTALL_SPECULARMAP (1u << 6)
+#define LIGHTALL_SHADOWMAP (1u << 7)
 
 #define TESS_XYZ (1)
 #define TESS_RGBA0 (2)
@@ -217,11 +237,13 @@ typedef struct vkUniform_s {
 #define TESS_ST1 (32)
 #define TESS_ST2 (64)
 #define TESS_NNN (128)
-#define TESS_VPOS (256)	 // uniform with eyePos
-#define TESS_ENV (512)	 // mark shader stage with environment mapping
-#define TESS_ENT0 (1024) // uniform with ent.color[0]
-#define TESS_ENT1 (2048) // uniform with ent.color[1]
-#define TESS_ENT2 (4096) // uniform with ent.color[2]
+#define TESS_VPOS (256)	  // uniform with eyePos
+#define TESS_ENV (512)	  // mark shader stage with environment mapping
+#define TESS_ENT0 (1024)  // uniform with ent.color[0]
+#define TESS_ENT1 (2048)  // uniform with ent.color[1]
+#define TESS_ENT2 (4096)  // uniform with ent.color[2]
+#define TESS_TAN (8192)	  // vertex tangents
+#define TESS_LDIR (16384) // vertex light direction
 //
 // Initialization.
 //
@@ -295,6 +317,11 @@ void vk_draw_indexed(uint32_t indexCount, uint32_t firstIndex);
 void vk_reset_descriptor(int index);
 void vk_update_descriptor(int index, VkDescriptorSet descriptor);
 void vk_update_descriptor_offset(int index, uint32_t offset);
+VkDescriptorSet vk_get_material_descriptor(const image_t *diffuse, const image_t *lightmap, const image_t *normal,
+										   const image_t *deluxe, const image_t *specular, const image_t *fog,
+										   const image_t *shadow);
+void vk_bind_material_descriptor(VkDescriptorSet descriptor);
+void vk_bind_lighting_tangent(int stage, int bundle);
 
 void vk_update_post_process_pipelines(void);
 
@@ -325,8 +352,8 @@ typedef struct vk_tess_s {
 
 	VkDescriptorSet uniform_descriptor;
 	uint32_t uniform_read_offset;
-	VkDeviceSize buf_offset[8];
-	VkDeviceSize vbo_offset[8];
+	VkDeviceSize buf_offset[10];
+	VkDeviceSize vbo_offset[10];
 
 	VkBuffer curr_index_buffer;
 	uint32_t curr_index_offset;
@@ -336,6 +363,9 @@ typedef struct vk_tess_s {
 		VkDescriptorSet current[5]; // 0:uniform, 1:color0, 2:color1, 3:color2, 4:fog
 		uint32_t offset[1];			// 0 (uniform)
 	} descriptor_set;
+
+	VkDescriptorSet material_descriptor;
+	VkPipelineLayout active_pipeline_layout;
 
 	Vk_Depth_Range depth_range;
 	VkPipeline last_pipeline;
@@ -383,14 +413,16 @@ typedef struct {
 	} render_pass;
 
 	VkDescriptorPool descriptor_pool;
-	VkDescriptorSetLayout set_layout_sampler; // combined image sampler
-	VkDescriptorSetLayout set_layout_uniform; // dynamic uniform buffer
-	VkDescriptorSetLayout set_layout_storage; // feedback buffer
+	VkDescriptorSetLayout set_layout_sampler;  // combined image sampler
+	VkDescriptorSetLayout set_layout_uniform;  // dynamic uniform buffer
+	VkDescriptorSetLayout set_layout_storage;  // feedback buffer
+	VkDescriptorSetLayout set_layout_material; // lightall material textures (bindings 0..6)
 
 	VkPipelineLayout pipeline_layout;			   // default shaders
 	VkPipelineLayout pipeline_layout_storage;	   // flare test shader layout
 	VkPipelineLayout pipeline_layout_post_process; // post-processing
 	VkPipelineLayout pipeline_layout_blend;		   // post-processing
+	VkPipelineLayout pipeline_layout_lightall;	   // lightall & material dlight shaders
 
 	VkDescriptorSet color_descriptor;
 
@@ -482,6 +514,8 @@ typedef struct {
 			VkShaderModule ident1[2][2][2]; // tx[0,1], env0[0,1] fog[0,1]
 			VkShaderModule fixed[2][2][2];	// tx[0,1], env0[0,1] fog[0,1]
 			VkShaderModule light[2];		// fog[0,1]
+			VkShaderModule lightall[2];		// fog[0,1]
+			VkShaderModule light_mat[2];	// fog[0,1]
 		} vert;
 		struct {
 			VkShaderModule gen0_df;
@@ -490,6 +524,8 @@ typedef struct {
 			VkShaderModule fixed[2][2];	 // tx[0,1], fog[0,1]
 			VkShaderModule ent[1][2];	 // tx[0], fog[0,1]
 			VkShaderModule light[2][2];	 // linear[0,1] fog[0,1]
+			VkShaderModule lightall[2];	 // fog[0,1]
+			VkShaderModule light_mat[2][2]; // linear[0,1] fog[0,1]
 		} frag;
 
 		VkShaderModule color_fs;
@@ -656,6 +692,19 @@ typedef struct {
 	VkDeviceSize used;
 } ImageChunk;
 
+typedef struct {
+	const image_t *diffuse;
+	const image_t *lightmap;
+	const image_t *normal;
+	const image_t *deluxe;
+	const image_t *specular;
+	const image_t *fog;
+	const image_t *shadow;
+	VkDescriptorSet descriptor;
+} vk_material_set_t;
+
+#define MAX_VK_MATERIAL_SETS 4096
+
 // Vk_World contains vulkan resources/state requested by the game code.
 // It is reinitialized on a map change.
 typedef struct {
@@ -664,6 +713,9 @@ typedef struct {
 	//
 	int num_image_chunks;
 	ImageChunk image_chunks[MAX_IMAGE_CHUNKS];
+
+	vk_material_set_t material_sets[MAX_VK_MATERIAL_SETS];
+	int num_material_sets;
 
 	//
 	// State.

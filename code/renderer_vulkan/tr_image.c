@@ -25,6 +25,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 static byte s_intensitytable[256];
 static unsigned char s_gammatable[256];
 
+#define OffsetByteToFloat(a) ((float)(a)*1.0f / 127.5f - 1.0f)
+#define FloatToOffsetByte(a) (byte)((a)*127.5f + 128.0f)
+#ifndef CLAMP
+#define CLAMP(a, b, c) ((a) < (b) ? (b) : ((a) > (c) ? (c) : (a)))
+#endif
+
 
 GLint gl_filter_min = GL_LINEAR_MIPMAP_NEAREST;
 GLint gl_filter_max = GL_LINEAR;
@@ -380,6 +386,66 @@ static void R_MipMap2(unsigned *const out, unsigned *const in, int inWidth, int 
 
 /*
 ================
+R_MipMapNormalHeight
+
+Renormalizing mipmap for tangent-space normal maps (alpha stores height via max filter).
+================
+*/
+static void R_MipMapNormalHeight(const byte *in, byte *out, int width, int height) {
+	int i, j;
+	int row;
+
+	if (width == 1 && height == 1) {
+		return;
+	}
+
+	row = width * 4;
+	width >>= 1;
+	height >>= 1;
+
+	if (width == 0 || height == 0) {
+		width += height;
+		for (i = 0; i < width; i++, out += 4, in += 8) {
+			vec3_t v;
+			v[0] = OffsetByteToFloat(in[0]) + OffsetByteToFloat(in[4]);
+			v[1] = OffsetByteToFloat(in[1]) + OffsetByteToFloat(in[5]);
+			v[2] = OffsetByteToFloat(in[2]) + OffsetByteToFloat(in[6]);
+			if (!VectorNormalize2(v, v)) {
+				VectorSet(v, 0.0f, 0.0f, 1.0f);
+			}
+			out[0] = FloatToOffsetByte(v[0]);
+			out[1] = FloatToOffsetByte(v[1]);
+			out[2] = FloatToOffsetByte(v[2]);
+			out[3] = MAX(in[3], in[7]);
+		}
+		return;
+	}
+
+	for (i = 0; i < height; i++, in += row) {
+		for (j = 0; j < width; j++, out += 4, in += 8) {
+			vec3_t v;
+
+			v[0] = OffsetByteToFloat(in[0]) + OffsetByteToFloat(in[4]) + OffsetByteToFloat(in[row + 0]) +
+				   OffsetByteToFloat(in[row + 4]);
+			v[1] = OffsetByteToFloat(in[1]) + OffsetByteToFloat(in[5]) + OffsetByteToFloat(in[row + 1]) +
+				   OffsetByteToFloat(in[row + 5]);
+			v[2] = OffsetByteToFloat(in[2]) + OffsetByteToFloat(in[6]) + OffsetByteToFloat(in[row + 2]) +
+				   OffsetByteToFloat(in[row + 6]);
+
+			if (!VectorNormalize2(v, v)) {
+				VectorSet(v, 0.0f, 0.0f, 1.0f);
+			}
+
+			out[0] = FloatToOffsetByte(v[0]);
+			out[1] = FloatToOffsetByte(v[1]);
+			out[2] = FloatToOffsetByte(v[2]);
+			out[3] = MAX(MAX(in[3], in[7]), MAX(in[row + 3], in[row + 7]));
+		}
+	}
+}
+
+/*
+================
 R_MipMap
 
 Operates in place, quartering the size of the texture
@@ -478,6 +544,666 @@ static qboolean RawImage_HasAlpha(const byte *scan, const int numPixels) {
 	return qfalse;
 }
 
+static void RGBAtoYCoCgA(const byte *in, byte *out, int width, int height) {
+	int x, y;
+
+	for (y = 0; y < height; y++) {
+		const byte *inbyte = in + y * width * 4;
+		byte *outbyte = out + y * width * 4;
+
+		for (x = 0; x < width; x++) {
+			byte r, g, b, a, _Y, Co, Cg;
+
+			r = *inbyte++;
+			g = *inbyte++;
+			b = *inbyte++;
+			a = *inbyte++;
+
+			_Y = (r >> 2) + (g >> 1) + (b >> 2);
+			Co = (r >> 1) - (b >> 1) + 128;
+			Cg = -(r >> 2) + (g >> 1) - (b >> 2) + 128;
+
+			*outbyte++ = _Y;
+			*outbyte++ = Co;
+			*outbyte++ = Cg;
+			*outbyte++ = a;
+		}
+	}
+}
+
+static void YCoCgAtoRGBA(const byte *in, byte *out, int width, int height) {
+	int x, y;
+
+	for (y = 0; y < height; y++) {
+		const byte *inbyte = in + y * width * 4;
+		byte *outbyte = out + y * width * 4;
+
+		for (x = 0; x < width; x++) {
+			byte a, _Y, Co, Cg;
+
+			_Y = *inbyte++;
+			Co = *inbyte++;
+			Cg = *inbyte++;
+			a = *inbyte++;
+
+			*outbyte++ = CLAMP(_Y + Co - Cg, 0, 255);
+			*outbyte++ = CLAMP(_Y + Cg - 128, 0, 255);
+			*outbyte++ = CLAMP(_Y - Co - Cg + 256, 0, 255);
+			*outbyte++ = a;
+		}
+	}
+}
+
+static void RGBAtoNormal(const byte *in, byte *out, int width, int height, qboolean clampToEdge) {
+	int x, y, max;
+
+	max = 1;
+	for (y = 0; y < height; y++) {
+		const byte *inbyte = in + y * width * 4;
+		byte *outbyte = out + y * width * 4 + 3;
+
+		for (x = 0; x < width; x++) {
+			byte result = (inbyte[0] >> 2) + (inbyte[1] >> 1) + (inbyte[2] >> 2);
+			result = result * result / 255;
+			*outbyte = result;
+			max = MAX(max, *outbyte);
+			outbyte += 4;
+			inbyte += 4;
+		}
+	}
+
+	if (max < 255) {
+		for (y = 0; y < height; y++) {
+			byte *outbyte = out + y * width * 4 + 3;
+
+			for (x = 0; x < width; x++) {
+				*outbyte = *outbyte + (255 - max);
+				outbyte += 4;
+			}
+		}
+	}
+
+	for (y = 0; y < height; y++) {
+		byte *outbyte = out + y * width * 4;
+
+		for (x = 0; x < width; x++) {
+			byte s[9];
+			int x2, y2, i;
+			vec3_t normal;
+
+			i = 0;
+			for (y2 = -1; y2 <= 1; y2++) {
+				int src_y = y + y2;
+
+				if (clampToEdge) {
+					src_y = CLAMP(src_y, 0, height - 1);
+				} else {
+					src_y = (src_y + height) % height;
+				}
+
+				for (x2 = -1; x2 <= 1; x2++) {
+					int src_x = x + x2;
+
+					if (clampToEdge) {
+						src_x = CLAMP(src_x, 0, width - 1);
+					} else {
+						src_x = (src_x + width) % width;
+					}
+
+					s[i++] = *(out + (src_y * width + src_x) * 4 + 3);
+				}
+			}
+
+			normal[0] = s[0] - s[2] + 2 * s[3] - 2 * s[5] + s[6] - s[8];
+			normal[1] = s[0] + 2 * s[1] + s[2] - s[6] - 2 * s[7] - s[8];
+			normal[2] = s[4] * 4;
+
+			if (!VectorNormalize2(normal, normal)) {
+				VectorSet(normal, 0, 0, 1);
+			}
+
+			*outbyte++ = FloatToOffsetByte(normal[0]);
+			*outbyte++ = FloatToOffsetByte(normal[1]);
+			*outbyte++ = FloatToOffsetByte(normal[2]);
+			outbyte++;
+		}
+	}
+}
+
+#define COPYSAMPLE(a, b) *(unsigned int *)(a) = *(unsigned int *)(b)
+
+static void DoFCBI(byte *in, byte *out, int width, int height, int component) {
+	int x, y;
+	byte *outbyte, *inbyte;
+
+	for (y = 2; y < height - 2; y += 2) {
+		inbyte = in + (y * width + 2) * 4 + component;
+		outbyte = out + (y * width + 2) * 4 + component;
+
+		for (x = 2; x < width - 2; x += 2) {
+			*outbyte = *inbyte;
+			outbyte += 8;
+			inbyte += 8;
+		}
+	}
+
+	for (y = 3; y < height - 3; y += 2) {
+		byte sa, sb, sc, sd, se, sf, sg, sh, si, sj, sk, sl;
+		byte *line1, *line2, *line3, *line4;
+
+		x = 3;
+
+		line1 = in + ((y - 3) * width + (x - 1)) * 4 + component;
+		line2 = in + ((y - 1) * width + (x - 3)) * 4 + component;
+		line3 = in + ((y + 1) * width + (x - 3)) * 4 + component;
+		line4 = in + ((y + 3) * width + (x - 1)) * 4 + component;
+
+		sa = *line1;
+		line1 += 8;
+		sc = *line2;
+		line2 += 8;
+		sd = *line2;
+		line2 += 8;
+		se = *line2;
+		line2 += 8;
+		sg = *line3;
+		line3 += 8;
+		sh = *line3;
+		line3 += 8;
+		si = *line3;
+		line3 += 8;
+		sk = *line4;
+		line4 += 8;
+
+		outbyte = out + (y * width + x) * 4 + component;
+
+		for (; x < width - 3; x += 2) {
+			int NWd, NEd, NWp, NEp;
+
+			sb = *line1;
+			line1 += 8;
+			sf = *line2;
+			line2 += 8;
+			sj = *line3;
+			line3 += 8;
+			sl = *line4;
+			line4 += 8;
+
+			NWp = sd + si;
+			NEp = se + sh;
+			NWd = abs(sd - si);
+			NEd = abs(se - sh);
+
+			if (NWd > 100 || NEd > 100 || abs(NWp - NEp) > 200) {
+				if (NWd < NEd)
+					*outbyte = NWp >> 1;
+				else
+					*outbyte = NEp >> 1;
+			} else {
+				int NWdd, NEdd;
+
+				NEdd = abs(sg + sb - 3 * NEp + sk + sf + NWp);
+				NWdd = abs(sa + sj - 3 * NWp + sc + sl + NEp);
+
+				if (NWdd > NEdd)
+					*outbyte = NWp >> 1;
+				else
+					*outbyte = NEp >> 1;
+			}
+
+			outbyte += 8;
+
+			sa = sb;
+			sc = sd;
+			sd = se;
+			se = sf;
+			sg = sh;
+			sh = si;
+			si = sj;
+			sk = sl;
+		}
+	}
+
+	for (y = 3; y < height - 3; y += 2) {
+		inbyte = out + (y * width + 3) * 4 + component;
+		outbyte = in + (y * width + 3) * 4 + component;
+
+		for (x = 3; x < width - 3; x += 2) {
+			*outbyte = *inbyte;
+			outbyte += 8;
+			inbyte += 8;
+		}
+	}
+
+	for (y = 2; y < height - 3; y++) {
+		byte sa, sb, sc, sd, sf, sg, sh, si, sj, sk, sl;
+		byte *line1, *line2, *line3, *line4, *line5;
+
+		x = (y + 1) % 2 + 2;
+
+		line1 = in + ((y - 2) * width + (x - 1)) * 4 + component;
+		line2 = in + ((y - 1) * width + (x - 2)) * 4 + component;
+		line3 = in + ((y)*width + (x - 1)) * 4 + component;
+		line4 = in + ((y + 1) * width + (x - 2)) * 4 + component;
+		line5 = in + ((y + 2) * width + (x - 1)) * 4 + component;
+
+		sa = *line1;
+		line1 += 8;
+		sc = *line2;
+		line2 += 8;
+		sd = *line2;
+		line2 += 8;
+		sf = *line3;
+		line3 += 8;
+		sh = *line4;
+		line4 += 8;
+		si = *line4;
+		line4 += 8;
+		sk = *line5;
+		line5 += 8;
+
+		outbyte = out + (y * width + x) * 4 + component;
+
+		for (; x < width - 3; x += 2) {
+			int hd, vd, hp, vp;
+			byte se;
+
+			sb = *line1;
+			line1 += 8;
+			se = *line2;
+			line2 += 8;
+			sg = *line3;
+			line3 += 8;
+			sj = *line4;
+			line4 += 8;
+			sl = *line5;
+			line5 += 8;
+
+			hp = sf + sg;
+			vp = sd + si;
+			hd = abs(sf - sg);
+			vd = abs(sd - si);
+
+			if (hd > 100 || vd > 100 || abs(hp - vp) > 200) {
+				if (hd < vd)
+					*outbyte = hp >> 1;
+				else
+					*outbyte = vp >> 1;
+			} else {
+				int hdd, vdd;
+
+				hdd = abs(sc + se - 3 * hp + sh + sj + vp);
+				vdd = abs(sa + sk - 3 * vp + sb + sl + hp);
+
+				if (hdd > vdd)
+					*outbyte = hp >> 1;
+				else
+					*outbyte = vp >> 1;
+			}
+
+			outbyte += 8;
+
+			sa = sb;
+			sc = sd;
+			sd = se;
+			sf = sg;
+			sh = si;
+			si = sj;
+			sk = sl;
+		}
+	}
+}
+
+static void DoFCBIQuick(byte *in, byte *out, int width, int height, int component) {
+	int x, y;
+	byte *outbyte, *inbyte;
+
+	for (y = 2; y < height - 2; y += 2) {
+		inbyte = in + (y * width + 2) * 4 + component;
+		outbyte = out + (y * width + 2) * 4 + component;
+
+		for (x = 2; x < width - 2; x += 2) {
+			*outbyte = *inbyte;
+			outbyte += 8;
+			inbyte += 8;
+		}
+	}
+
+	for (y = 3; y < height - 4; y += 2) {
+		byte sd, se, sh, si;
+		byte *line2, *line3;
+
+		x = 3;
+
+		line2 = in + ((y - 1) * width + (x - 1)) * 4 + component;
+		line3 = in + ((y + 1) * width + (x - 1)) * 4 + component;
+
+		sd = *line2;
+		line2 += 8;
+		sh = *line3;
+		line3 += 8;
+
+		outbyte = out + (y * width + x) * 4 + component;
+
+		for (; x < width - 4; x += 2) {
+			int NWd, NEd, NWp, NEp;
+
+			se = *line2;
+			line2 += 8;
+			si = *line3;
+			line3 += 8;
+
+			NWp = sd + si;
+			NEp = se + sh;
+			NWd = abs(sd - si);
+			NEd = abs(se - sh);
+
+			if (NWd < NEd)
+				*outbyte = NWp >> 1;
+			else
+				*outbyte = NEp >> 1;
+
+			outbyte += 8;
+
+			sd = se;
+			sh = si;
+		}
+	}
+
+	for (y = 3; y < height - 3; y += 2) {
+		inbyte = out + (y * width + 3) * 4 + component;
+		outbyte = in + (y * width + 3) * 4 + component;
+
+		for (x = 3; x < width - 3; x += 2) {
+			*outbyte = *inbyte;
+			outbyte += 8;
+			inbyte += 8;
+		}
+	}
+
+	for (y = 2; y < height - 3; y++) {
+		byte sd, sf, sg, si;
+		byte *line2, *line3, *line4;
+
+		x = (y + 1) % 2 + 2;
+
+		line2 = in + ((y - 1) * width + (x)) * 4 + component;
+		line3 = in + ((y)*width + (x - 1)) * 4 + component;
+		line4 = in + ((y + 1) * width + (x)) * 4 + component;
+
+		outbyte = out + (y * width + x) * 4 + component;
+
+		sf = *line3;
+		line3 += 8;
+
+		for (; x < width - 3; x += 2) {
+			int hd, vd, hp, vp;
+
+			sd = *line2;
+			line2 += 8;
+			sg = *line3;
+			line3 += 8;
+			si = *line4;
+			line4 += 8;
+
+			hp = sf + sg;
+			vp = sd + si;
+			hd = abs(sf - sg);
+			vd = abs(sd - si);
+
+			if (hd < vd)
+				*outbyte = hp >> 1;
+			else
+				*outbyte = vp >> 1;
+
+			outbyte += 8;
+
+			sf = sg;
+		}
+	}
+}
+
+static void DoLinear(byte *in, byte *out, int width, int height) {
+	int x, y, i;
+	byte *outbyte, *inbyte;
+
+	for (y = 2; y < height - 2; y += 2) {
+		x = 2;
+
+		inbyte = in + (y * width + x) * 4;
+		outbyte = out + (y * width + x) * 4;
+
+		for (; x < width - 2; x += 2) {
+			COPYSAMPLE(outbyte, inbyte);
+			outbyte += 8;
+			inbyte += 8;
+		}
+	}
+
+	for (y = 1; y < height - 1; y += 2) {
+		byte sd[4] = {0}, se[4] = {0}, sh[4] = {0}, si[4] = {0};
+		byte *line2, *line3;
+
+		x = 1;
+
+		line2 = in + ((y - 1) * width + (x - 1)) * 4;
+		line3 = in + ((y + 1) * width + (x - 1)) * 4;
+
+		COPYSAMPLE(sd, line2);
+		line2 += 8;
+		COPYSAMPLE(sh, line3);
+		line3 += 8;
+
+		outbyte = out + (y * width + x) * 4;
+
+		for (; x < width - 1; x += 2) {
+			COPYSAMPLE(se, line2);
+			line2 += 8;
+			COPYSAMPLE(si, line3);
+			line3 += 8;
+
+			for (i = 0; i < 4; i++) {
+				*outbyte++ = (sd[i] + si[i] + se[i] + sh[i]) >> 2;
+			}
+
+			outbyte += 4;
+
+			COPYSAMPLE(sd, se);
+			COPYSAMPLE(sh, si);
+		}
+	}
+
+	for (y = 1; y < height - 1; y += 2) {
+		x = 1;
+
+		inbyte = out + (y * width + x) * 4;
+		outbyte = in + (y * width + x) * 4;
+
+		for (; x < width - 1; x += 2) {
+			COPYSAMPLE(outbyte, inbyte);
+			outbyte += 8;
+			inbyte += 8;
+		}
+	}
+
+	for (y = 1; y < height - 1; y++) {
+		byte sd[4], sf[4], sg[4], si[4];
+		byte *line2, *line3, *line4;
+
+		x = y % 2 + 1;
+
+		line2 = in + ((y - 1) * width + (x)) * 4;
+		line3 = in + ((y)*width + (x - 1)) * 4;
+		line4 = in + ((y + 1) * width + (x)) * 4;
+
+		COPYSAMPLE(sf, line3);
+		line3 += 8;
+
+		outbyte = out + (y * width + x) * 4;
+
+		for (; x < width - 1; x += 2) {
+			COPYSAMPLE(sd, line2);
+			line2 += 8;
+			COPYSAMPLE(sg, line3);
+			line3 += 8;
+			COPYSAMPLE(si, line4);
+			line4 += 8;
+
+			for (i = 0; i < 4; i++) {
+				*outbyte++ = (sf[i] + sg[i] + sd[i] + si[i]) >> 2;
+			}
+
+			outbyte += 4;
+
+			COPYSAMPLE(sf, sg);
+		}
+	}
+}
+
+static void ExpandHalfTextureToGrid(byte *data, int width, int height) {
+	int x, y;
+
+	for (y = height / 2; y > 0; y--) {
+		byte *outbyte = data + ((y * 2 - 1) * (width)-2) * 4;
+		byte *inbyte = data + (y * (width / 2) - 1) * 4;
+
+		for (x = width / 2; x > 0; x--) {
+			COPYSAMPLE(outbyte, inbyte);
+
+			outbyte -= 8;
+			inbyte -= 4;
+		}
+	}
+}
+
+static void FillInNormalizedZ(const byte *in, byte *out, int width, int height) {
+	int x, y;
+
+	for (y = 0; y < height; y++) {
+		const byte *inbyte = in + y * width * 4;
+		byte *outbyte = out + y * width * 4;
+
+		for (x = 0; x < width; x++) {
+			byte nx, ny, nz, h;
+			float fnx, fny, fll, fnz;
+
+			nx = *inbyte++;
+			ny = *inbyte++;
+			inbyte++;
+			h = *inbyte++;
+
+			fnx = OffsetByteToFloat(nx);
+			fny = OffsetByteToFloat(ny);
+			fll = 1.0f - fnx * fnx - fny * fny;
+			if (fll >= 0.0f)
+				fnz = (float)sqrt(fll);
+			else
+				fnz = 0.0f;
+
+			nz = FloatToOffsetByte(fnz);
+
+			*outbyte++ = nx;
+			*outbyte++ = ny;
+			*outbyte++ = nz;
+			*outbyte++ = h;
+		}
+	}
+}
+
+#define WORKBLOCK_SIZE 128
+#define WORKBLOCK_BORDER 4
+#define WORKBLOCK_REALSIZE (WORKBLOCK_SIZE + WORKBLOCK_BORDER * 2)
+
+static void FCBIByBlock(byte *data, int width, int height, qboolean clampToEdge, qboolean normalized) {
+	byte workdata[WORKBLOCK_REALSIZE * WORKBLOCK_REALSIZE * 4];
+	byte outdata[WORKBLOCK_REALSIZE * WORKBLOCK_REALSIZE * 4];
+	byte *inbyte, *outbyte;
+	int x, y;
+	int srcx, srcy;
+
+	ExpandHalfTextureToGrid(data, width, height);
+
+	for (y = 0; y < height; y += WORKBLOCK_SIZE) {
+		for (x = 0; x < width; x += WORKBLOCK_SIZE) {
+			int x2, y2;
+			int workwidth, workheight, fullworkwidth, fullworkheight;
+
+			workwidth = MIN(WORKBLOCK_SIZE, width - x);
+			workheight = MIN(WORKBLOCK_SIZE, height - y);
+
+			fullworkwidth = workwidth + WORKBLOCK_BORDER * 2;
+			fullworkheight = workheight + WORKBLOCK_BORDER * 2;
+
+			for (y2 = 0; y2 < fullworkheight; y2 += 2) {
+				srcy = y + y2 - WORKBLOCK_BORDER;
+
+				if (clampToEdge) {
+					srcy = CLAMP(srcy, 0, height - 2);
+				} else {
+					srcy = (srcy + height) % height;
+				}
+
+				outbyte = workdata + y2 * fullworkwidth * 4;
+				inbyte = data + srcy * width * 4;
+
+				for (x2 = 0; x2 < fullworkwidth; x2 += 2) {
+					srcx = x + x2 - WORKBLOCK_BORDER;
+
+					if (clampToEdge) {
+						srcx = CLAMP(srcx, 0, width - 2);
+					} else {
+						srcx = (srcx + width) % width;
+					}
+
+					COPYSAMPLE(outbyte, inbyte + srcx * 4);
+					outbyte += 8;
+				}
+			}
+
+			DoLinear(workdata, outdata, fullworkwidth, fullworkheight);
+
+			if (!normalized) {
+				switch (r_imageUpsampleType->integer) {
+				case 0:
+					break;
+				case 1:
+					DoFCBIQuick(workdata, outdata, fullworkwidth, fullworkheight, 0);
+					break;
+				case 2:
+				default:
+					DoFCBI(workdata, outdata, fullworkwidth, fullworkheight, 0);
+					break;
+				}
+			} else {
+				switch (r_imageUpsampleType->integer) {
+				case 0:
+					break;
+				case 1:
+					DoFCBIQuick(workdata, outdata, fullworkwidth, fullworkheight, 0);
+					DoFCBIQuick(workdata, outdata, fullworkwidth, fullworkheight, 1);
+					break;
+				case 2:
+				default:
+					DoFCBI(workdata, outdata, fullworkwidth, fullworkheight, 0);
+					DoFCBI(workdata, outdata, fullworkwidth, fullworkheight, 1);
+					break;
+				}
+			}
+
+			for (y2 = 0; y2 < workheight; y2++) {
+				inbyte = outdata + ((y2 + WORKBLOCK_BORDER) * fullworkwidth + WORKBLOCK_BORDER) * 4;
+				outbyte = data + ((y + y2) * width + x) * 4;
+				for (x2 = 0; x2 < workwidth; x2++) {
+					COPYSAMPLE(outbyte, inbyte);
+					outbyte += 4;
+					inbyte += 4;
+				}
+			}
+		}
+	}
+}
+#undef COPYSAMPLE
+
 
 typedef struct {
 	byte *buffer;
@@ -491,10 +1217,13 @@ static void generate_image_upload_data(image_t *image, const byte *data, Image_U
 
 	qboolean mipmap = (image->flags & IMGFLAG_MIPMAP) ? qtrue : qfalse;
 	qboolean picmip = (image->flags & IMGFLAG_PICMIP) ? qtrue : qfalse;
+	qboolean normalmap = (image->flags & IMGFLAG_NORMALMAP) ? qtrue : qfalse;
+	qboolean upsample = qfalse;
 	byte *resampled_buffer = NULL;
 	int scaled_width, scaled_height;
 	int width = image->width;
 	int height = image->height;
+	int finalwidth = 0, finalheight = 0;
 	unsigned *scaled_buffer;
 	int mip_level_size;
 	int miplevel;
@@ -522,6 +1251,24 @@ static void generate_image_upload_data(image_t *image, const byte *data, Image_U
 			scaled_height >>= 1;
 	}
 
+	if (picmip && data && r_imageUpsample->integer > 0 && scaled_width < r_imageUpsampleMaxSize->integer &&
+		scaled_height < r_imageUpsampleMaxSize->integer) {
+		finalwidth = scaled_width << r_imageUpsample->integer;
+		finalheight = scaled_height << r_imageUpsample->integer;
+
+		while (finalwidth > r_imageUpsampleMaxSize->integer || finalheight > r_imageUpsampleMaxSize->integer) {
+			finalwidth >>= 1;
+			finalheight >>= 1;
+		}
+		while (finalwidth > glConfig.maxTextureSize || finalheight > glConfig.maxTextureSize) {
+			finalwidth >>= 1;
+			finalheight >>= 1;
+		}
+		if (finalwidth > scaled_width && finalheight > scaled_height) {
+			upsample = qtrue;
+		}
+	}
+
 	//
 	// clamp to the current upper OpenGL limit
 	// scale both axis down equally so we don't have to
@@ -532,16 +1279,45 @@ static void generate_image_upload_data(image_t *image, const byte *data, Image_U
 		scaled_height >>= 1;
 	}
 
-	upload_data->buffer = (byte *)ri.Hunk_AllocateTempMemory(2 * 4 * scaled_width * scaled_height);
-	if (data == NULL) {
-		Com_Memset(upload_data->buffer, 0, 2 * 4 * scaled_width * scaled_height);
-	}
+	if (upsample) {
+		upload_data->buffer = (byte *)ri.Hunk_AllocateTempMemory(2 * 4 * finalwidth * finalheight);
+		resampled_buffer = (byte *)ri.Hunk_AllocateTempMemory(finalwidth * finalheight * 4);
+		if (scaled_width != width || scaled_height != height) {
+			ResampleTexture((const unsigned *)data, width, height, (unsigned *)resampled_buffer, scaled_width,
+							scaled_height);
+		} else {
+			Com_Memcpy(resampled_buffer, data, width * height * 4);
+		}
 
-	if ((scaled_width != width || scaled_height != height) && data) {
-		resampled_buffer = (byte *)ri.Hunk_AllocateTempMemory(scaled_width * scaled_height * 4);
-		ResampleTexture((const unsigned *)data, width, height, (unsigned *)resampled_buffer, scaled_width,
-						scaled_height);
+		if (!normalmap) {
+			RGBAtoYCoCgA(resampled_buffer, resampled_buffer, scaled_width, scaled_height);
+		}
+
+		while (scaled_width < finalwidth || scaled_height < finalheight) {
+			scaled_width <<= 1;
+			scaled_height <<= 1;
+			FCBIByBlock(resampled_buffer, scaled_width, scaled_height,
+						(image->flags & IMGFLAG_CLAMPTOEDGE) ? qtrue : qfalse, normalmap);
+		}
+
+		if (!normalmap) {
+			YCoCgAtoRGBA(resampled_buffer, resampled_buffer, scaled_width, scaled_height);
+		} else {
+			FillInNormalizedZ(resampled_buffer, resampled_buffer, scaled_width, scaled_height);
+		}
 		data = resampled_buffer;
+	} else {
+		upload_data->buffer = (byte *)ri.Hunk_AllocateTempMemory(2 * 4 * scaled_width * scaled_height);
+		if (data == NULL) {
+			Com_Memset(upload_data->buffer, 0, 2 * 4 * scaled_width * scaled_height);
+		}
+
+		if ((scaled_width != width || scaled_height != height) && data) {
+			resampled_buffer = (byte *)ri.Hunk_AllocateTempMemory(scaled_width * scaled_height * 4);
+			ResampleTexture((const unsigned *)data, width, height, (unsigned *)resampled_buffer, scaled_width,
+							scaled_height);
+			data = resampled_buffer;
+		}
 	}
 
 	width = scaled_width;
@@ -609,7 +1385,11 @@ static void generate_image_upload_data(image_t *image, const byte *data, Image_U
 		data = resampled_buffer;
 	}
 	while (width > scaled_width || height > scaled_height) {
-		R_MipMap(resampled_buffer, resampled_buffer, width, height);
+		if (normalmap) {
+			R_MipMapNormalHeight(resampled_buffer, resampled_buffer, width, height);
+		} else {
+			R_MipMap(resampled_buffer, resampled_buffer, width, height);
+		}
 
 		width >>= 1;
 		if (width < 1)
@@ -625,7 +1405,7 @@ static void generate_image_upload_data(image_t *image, const byte *data, Image_U
 	scaled_buffer = (unsigned int *)ri.Hunk_AllocateTempMemory(sizeof(unsigned) * scaled_width * scaled_height);
 	Com_Memcpy(scaled_buffer, data, scaled_width * scaled_height * 4);
 
-	if (!(image->flags & IMGFLAG_NOLIGHTSCALE)) {
+	if (!(image->flags & (IMGFLAG_NOLIGHTSCALE | IMGFLAG_NORMALMAP))) {
 		R_LightScaleTexture((byte *)scaled_buffer, scaled_width, scaled_height, !mipmap);
 	}
 
@@ -637,7 +1417,11 @@ static void generate_image_upload_data(image_t *image, const byte *data, Image_U
 
 	if (mipmap) {
 		while (scaled_width > 1 && scaled_height > 1) {
-			R_MipMap((byte *)scaled_buffer, (byte *)scaled_buffer, scaled_width, scaled_height);
+			if (normalmap) {
+				R_MipMapNormalHeight((byte *)scaled_buffer, (byte *)scaled_buffer, scaled_width, scaled_height);
+			} else {
+				R_MipMap((byte *)scaled_buffer, (byte *)scaled_buffer, scaled_width, scaled_height);
+			}
 
 			scaled_width >>= 1;
 			if (scaled_width < 1)
@@ -671,6 +1455,19 @@ static void upload_vk_image(image_t *image, const byte *pic) {
 
 	Image_Upload_Data upload_data;
 	int w, h;
+
+	if (image->flags & IMGFLAG_FLOAT) {
+		image->internalFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+		image->uploadWidth = image->width;
+		image->uploadHeight = image->height;
+
+		vk_create_image(image, image->width, image->height, 1);
+		if (pic != NULL) {
+			vk_upload_image_data(image, 0, 0, image->width, image->height, 1, pic,
+								 image->width * image->height * 8, qfalse);
+		}
+		return;
+	}
 
 	generate_image_upload_data(image, pic, &upload_data);
 
@@ -1075,6 +1872,49 @@ apply_image_filters:
 
 /*
 ================
+R_FindOrCreateNormalMap
+
+Generates a tangent-space normal/height map via Sobel filtering from the diffuse texture.
+================
+*/
+image_t *R_FindOrCreateNormalMap(const image_t *diffuseImage) {
+	char strippedName[MAX_QPATH];
+	char normalName[MAX_QPATH];
+	long hash;
+	image_t *image;
+	byte *pic = NULL;
+	int width = 0, height = 0;
+	imgFlags_t flags;
+
+	if (!diffuseImage || !diffuseImage->imgName || diffuseImage->imgName[0] == '*') {
+		return NULL;
+	}
+
+	COM_StripExtension(diffuseImage->imgName, strippedName, sizeof(strippedName));
+	Com_sprintf(normalName, sizeof(normalName), "%s_genn", strippedName);
+
+	hash = generateHashValue(normalName);
+	for (image = hashTable[hash]; image; image = image->next) {
+		if (!Q_stricmp(normalName, image->imgName)) {
+			return image;
+		}
+	}
+
+	if (!R_LoadImage(diffuseImage->imgName, &pic, &width, &height) || pic == NULL) {
+		return NULL;
+	}
+
+	RGBAtoNormal(pic, pic, width, height, (diffuseImage->flags & IMGFLAG_CLAMPTOEDGE) ? qtrue : qfalse);
+
+	flags = IMGFLAG_MIPMAP | IMGFLAG_PICMIP | IMGFLAG_NOLIGHTSCALE | IMGFLAG_NORMALMAP |
+			(diffuseImage->flags & IMGFLAG_CLAMPTOEDGE);
+	image = R_CreateImage2(normalName, NULL, pic, width, height, flags);
+	ri.Free(pic);
+	return image;
+}
+
+/*
+================
 R_CreateImage
 
 Compatibility wrapper for renderercommon callers using the ioq3 7-argument signature.
@@ -1350,6 +2190,17 @@ static void R_CreateBuiltinImages(void) {
 	}
 
 	tr.identityLightImage = R_CreateImage2("*identityLight", NULL, (byte *)data, 8, 8, IMGFLAG_NONE);
+
+	// default flat tangent-space normal map (0.5, 0.5, 1.0, 1.0)
+	for (x = 0; x < DEFAULT_SIZE; x++) {
+		for (y = 0; y < DEFAULT_SIZE; y++) {
+			data[y][x][0] = 128;
+			data[y][x][1] = 128;
+			data[y][x][2] = 255;
+			data[y][x][3] = 255;
+		}
+	}
+	tr.flatNormalImage = R_CreateImage2("*flatNormal", NULL, (byte *)data, 8, 8, IMGFLAG_NOLIGHTSCALE | IMGFLAG_NORMALMAP);
 
 	// for ( x = 0; x < ARRAY_LEN( tr.scratchImage ); x++ ) {
 	//  scratchimage is usually used for cinematic drawing
