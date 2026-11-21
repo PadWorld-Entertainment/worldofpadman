@@ -239,9 +239,11 @@ void RE_StretchPic(float x, float y, float w, float h, float s1, float t1, float
 #define MODE_GREEN_MAGENTA 4
 #define MODE_MAX MODE_GREEN_MAGENTA
 
-#ifndef USE_VULKAN
 static void R_SetColorMode(GLboolean *rgba, stereoFrame_t stereoFrame, int colormode) {
-	rgba[0] = rgba[1] = rgba[2] = rgba[3] = GL_TRUE;
+	const GLboolean cTrue = 1;
+	const GLboolean cFalse = 0;
+
+	rgba[0] = rgba[1] = rgba[2] = rgba[3] = cTrue;
 
 	if (colormode > MODE_MAX) {
 		if (stereoFrame == STEREO_LEFT)
@@ -254,23 +256,22 @@ static void R_SetColorMode(GLboolean *rgba, stereoFrame_t stereoFrame, int color
 
 	if (colormode == MODE_GREEN_MAGENTA) {
 		if (stereoFrame == STEREO_LEFT)
-			rgba[0] = rgba[2] = GL_FALSE;
+			rgba[0] = rgba[2] = cFalse;
 		else if (stereoFrame == STEREO_RIGHT)
-			rgba[1] = GL_FALSE;
+			rgba[1] = cFalse;
 	} else {
 		if (stereoFrame == STEREO_LEFT)
-			rgba[1] = rgba[2] = GL_FALSE;
+			rgba[1] = rgba[2] = cFalse;
 		else if (stereoFrame == STEREO_RIGHT) {
-			rgba[0] = GL_FALSE;
+			rgba[0] = cFalse;
 
 			if (colormode == MODE_RED_BLUE)
-				rgba[1] = GL_FALSE;
+				rgba[1] = cFalse;
 			else if (colormode == MODE_RED_GREEN)
-				rgba[2] = GL_FALSE;
+				rgba[2] = cFalse;
 		}
 	}
 }
-#endif
 
 /*
 ====================
@@ -281,7 +282,8 @@ for each RE_EndFrame
 ====================
 */
 void RE_BeginFrame(stereoFrame_t stereoFrame) {
-	drawBufferCommand_t *cmd;
+	drawBufferCommand_t *cmd = NULL;
+	colorMaskCommand_t *colcmd = NULL;
 
 	if (!tr.registered) {
 		return;
@@ -298,16 +300,15 @@ void RE_BeginFrame(stereoFrame_t stereoFrame) {
 	tr.frameCount++;
 	tr.frameSceneNum = 0;
 
-	if ((cmd = R_GetCommandBuffer(sizeof(*cmd))) == NULL)
-		return;
+	if (glConfig.stereoEnabled) {
+		if ((cmd = R_GetCommandBuffer(sizeof(*cmd))) == NULL)
+			return;
 
-	cmd->commandId = RC_DRAW_BUFFER;
-
+		cmd->commandId = RC_DRAW_BUFFER;
 #ifdef USE_VULKAN
-	tr.lastRenderCommand = RC_DRAW_BUFFER;
+		tr.lastRenderCommand = RC_DRAW_BUFFER;
 #endif
 
-	if (glConfig.stereoEnabled) {
 		if (stereoFrame == STEREO_LEFT) {
 			cmd->buffer = (int)GL_BACK_LEFT;
 		} else if (stereoFrame == STEREO_RIGHT) {
@@ -315,12 +316,48 @@ void RE_BeginFrame(stereoFrame_t stereoFrame) {
 		} else {
 			ri.Error(ERR_FATAL, "RE_BeginFrame: Stereo is enabled, but stereoFrame was %i", stereoFrame);
 		}
+	} else if (r_anaglyphMode->integer) {
+		if (r_anaglyphMode->modified) {
+			r_anaglyphMode->modified = qfalse;
+		}
+
+		if (stereoFrame == STEREO_LEFT) {
+			if ((cmd = R_GetCommandBuffer(sizeof(*cmd))) == NULL)
+				return;
+			cmd->commandId = RC_DRAW_BUFFER;
+#ifdef USE_VULKAN
+			tr.lastRenderCommand = RC_DRAW_BUFFER;
+			cmd->buffer = 0;
+#else
+			if (!Q_stricmp(r_drawBuffer->string, "GL_FRONT"))
+				cmd->buffer = (int)GL_FRONT;
+			else
+				cmd->buffer = (int)GL_BACK;
+#endif
+		} else if (stereoFrame == STEREO_RIGHT) {
+			clearDepthCommand_t *cldcmd;
+
+			if ((cldcmd = R_GetCommandBuffer(sizeof(*cldcmd))) == NULL)
+				return;
+			cldcmd->commandId = RC_CLEARDEPTH;
+		} else {
+			ri.Error(ERR_FATAL, "RE_BeginFrame: Stereo is enabled, but stereoFrame was %i", stereoFrame);
+		}
+
+		if ((colcmd = R_GetCommandBuffer(sizeof(*colcmd))) == NULL)
+			return;
+		R_SetColorMode(colcmd->rgba, stereoFrame, r_anaglyphMode->integer);
+		colcmd->commandId = RC_COLORMASK;
 	} else {
 		if (stereoFrame != STEREO_CENTER) {
 			ri.Error(ERR_FATAL, "RE_BeginFrame: Stereo is disabled, but stereoFrame was %i", stereoFrame);
 		}
 
+		if ((cmd = R_GetCommandBuffer(sizeof(*cmd))) == NULL)
+			return;
+		cmd->commandId = RC_DRAW_BUFFER;
 #ifdef USE_VULKAN
+		tr.lastRenderCommand = RC_DRAW_BUFFER;
 		cmd->buffer = 0;
 #else
 		if (!Q_stricmp(r_drawBuffer->string, "GL_FRONT"))
@@ -328,6 +365,14 @@ void RE_BeginFrame(stereoFrame_t stereoFrame) {
 		else
 			cmd->buffer = (int)GL_BACK;
 #endif
+
+		if (r_anaglyphMode->modified) {
+			if ((colcmd = R_GetCommandBuffer(sizeof(*colcmd))) == NULL)
+				return;
+			colcmd->commandId = RC_COLORMASK;
+			colcmd->rgba[0] = colcmd->rgba[1] = colcmd->rgba[2] = colcmd->rgba[3] = 1;
+			r_anaglyphMode->modified = qfalse;
+		}
 	}
 
 #ifndef USE_BUFFER_CLEAR

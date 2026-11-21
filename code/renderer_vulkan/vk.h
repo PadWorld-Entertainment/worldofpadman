@@ -180,6 +180,7 @@ typedef struct {
 		byte rgb;
 		byte alpha;
 	} color;
+	uint8_t color_mask; // 0 = default all RGBA, 0x10 | VkColorComponentFlags = explicit mask
 } Vk_Pipeline_Def;
 
 typedef struct VK_Pipeline {
@@ -298,6 +299,9 @@ void vk_update_descriptor_offset(int index, uint32_t offset);
 void vk_update_post_process_pipelines(void);
 
 const char *vk_format_string(VkFormat format);
+void vk_set_color_mask(qboolean r, qboolean g, qboolean b, qboolean a);
+qboolean vk_format_is_compressed(VkFormat format);
+qboolean vk_format_is_sampled_supported(VkFormat format);
 
 void VBO_PrepareQueues(void);
 void VBO_RenderIBOItems(void);
@@ -573,6 +577,9 @@ typedef struct {
 	qboolean fragmentStores;
 	qboolean dedicatedAllocation;
 	qboolean debugMarkers;
+	qboolean textureCompressionBC;
+
+	VkColorComponentFlags color_write_mask;
 
 	float maxAnisotropy;
 	float maxLod;

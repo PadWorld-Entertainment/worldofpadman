@@ -1172,6 +1172,108 @@ static const char *R_LoadImage(const char *name, byte **pic, int *width, int *he
 	return localName;
 }
 
+#ifdef USE_VULKAN
+static int R_CompressedFormatBlockSize(VkFormat format) {
+	switch (format) {
+	case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
+	case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
+	case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+	case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+	case VK_FORMAT_BC4_UNORM_BLOCK:
+	case VK_FORMAT_BC4_SNORM_BLOCK:
+		return 8;
+	default:
+		return 16;
+	}
+}
+
+static image_t *R_CreateCompressedImage(const char *name, const char *name2, const byte *data, int dataSize, int width,
+										int height, VkFormat format, int numMips, imgFlags_t flags) {
+	image_t *image;
+	long hash;
+	int namelen, namelen2;
+	const char *slash;
+	int mipLevels = MAX(1, numMips);
+	int blockSize = R_CompressedFormatBlockSize(format);
+
+	namelen = (int)strlen(name) + 1;
+	if (namelen > MAX_QPATH) {
+		ri.Error(ERR_DROP, "R_CreateCompressedImage: \"%s\" is too long", name);
+	}
+
+	if (name2 && Q_stricmp(name, name2) != 0) {
+		name2 = (slash = strrchr(name2, '/')) != NULL ? slash + 1 : name2;
+		namelen2 = (int)strlen(name2) + 1;
+	} else {
+		namelen2 = 0;
+	}
+
+	if (tr.numImages == MAX_DRAWIMAGES) {
+		ri.Error(ERR_DROP, "R_CreateCompressedImage: MAX_DRAWIMAGES hit");
+	}
+
+	if ((flags & IMGFLAG_PICMIP) && (tr.mapLoading || r_nomip->integer == 0) && r_picmip->integer > 0 &&
+		mipLevels > 1) {
+		int skipMips = MIN(r_picmip->integer, mipLevels - 1);
+		while (skipMips > 0 && mipLevels > 1 && (width > 1 || height > 1)) {
+			int mipBytes = ((width + 3) / 4) * ((height + 3) / 4) * blockSize;
+			if (mipBytes >= dataSize) {
+				break;
+			}
+			data += mipBytes;
+			dataSize -= mipBytes;
+			width = MAX(1, width >> 1);
+			height = MAX(1, height >> 1);
+			mipLevels--;
+			skipMips--;
+		}
+	}
+
+	if (!(flags & IMGFLAG_MIPMAP)) {
+		mipLevels = 1;
+	}
+
+	image = ri.Hunk_Alloc(sizeof(*image) + namelen + namelen2, h_low);
+	image->imgName = (char *)(image + 1);
+	strcpy(image->imgName, name);
+	if (namelen2) {
+		image->imgName2 = image->imgName + namelen;
+		strcpy(image->imgName2, name2);
+	} else {
+		image->imgName2 = image->imgName;
+	}
+
+	hash = generateHashValue(name);
+	image->next = hashTable[hash];
+	hashTable[hash] = image;
+
+	tr.images[tr.numImages++] = image;
+
+	image->flags = flags;
+	image->width = width;
+	image->height = height;
+	image->uploadWidth = width;
+	image->uploadHeight = height;
+	image->internalFormat = format;
+
+	if (flags & IMGFLAG_CLAMPTOBORDER)
+		image->wrapClampMode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+	else if (flags & IMGFLAG_CLAMPTOEDGE)
+		image->wrapClampMode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+	else
+		image->wrapClampMode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+
+	image->handle = VK_NULL_HANDLE;
+	image->view = VK_NULL_HANDLE;
+	image->descriptor = VK_NULL_HANDLE;
+
+	vk_create_image(image, width, height, mipLevels);
+	vk_upload_image_data(image, 0, 0, width, height, mipLevels, data, dataSize, qfalse);
+
+	return image;
+}
+#endif
+
 /*
 ===============
 R_FindImageFile
@@ -1185,8 +1287,15 @@ image_t *R_FindImageFile(const char *name, imgFlags_t flags) {
 	const char *localName;
 	char strippedName[MAX_QPATH];
 	int width, height;
-	byte *pic;
+	byte *pic = NULL;
 	int hash;
+#ifdef USE_VULKAN
+	const char *ext;
+	char ddsName[MAX_QPATH];
+	VkFormat ddsFormat = VK_FORMAT_R8G8B8A8_UNORM;
+	int numMips = 1;
+	int ddsSize = 0;
+#endif
 
 	if (!name) {
 		return NULL;
@@ -1210,9 +1319,9 @@ image_t *R_FindImageFile(const char *name, imgFlags_t flags) {
 		}
 	}
 
+	COM_StripExtension(name, strippedName, sizeof(strippedName));
 	if (strrchr(name, '.') > name) {
 		// try with stripped extension
-		COM_StripExtension(name, strippedName, sizeof(strippedName));
 		for (image = hashTable[hash]; image; image = image->next) {
 			if (!Q_stricmp(strippedName, image->imgName)) {
 				// if ( strcmp( strippedName, "*white" ) ) {
@@ -1229,11 +1338,41 @@ image_t *R_FindImageFile(const char *name, imgFlags_t flags) {
 	//
 	// load the pic from disk
 	//
+#ifdef USE_VULKAN
+	ext = COM_GetExtension(name);
+	if ((r_ext_compressed_textures->integer && vk.textureCompressionBC && !(flags & IMGFLAG_NO_COMPRESSION)) ||
+		!Q_stricmp(ext, "dds")) {
+		Com_sprintf(ddsName, sizeof(ddsName), "%s.dds", strippedName);
+		R_LoadDDS(ddsName, &pic, &width, &height, &ddsFormat, &numMips, &ddsSize);
+		if (pic != NULL) {
+			if (vk_format_is_compressed(ddsFormat)) {
+				if (vk.textureCompressionBC && vk_format_is_sampled_supported(ddsFormat)) {
+					image = R_CreateCompressedImage(name, ddsName, pic, ddsSize, width, height, ddsFormat, numMips,
+													flags);
+					ri.Free(pic);
+					return image;
+				}
+				ri.Free(pic);
+				pic = NULL;
+			} else if (ddsFormat == VK_FORMAT_R8G8B8A8_UNORM) {
+				localName = ddsName;
+				goto apply_image_filters;
+			} else {
+				ri.Free(pic);
+				pic = NULL;
+			}
+		}
+	}
+#endif
+
 	localName = R_LoadImage(name, &pic, &width, &height);
 	if (pic == NULL) {
 		return NULL;
 	}
 
+#ifdef USE_VULKAN
+apply_image_filters:
+#endif
 	if (tr.mapLoading && r_mapGreyScale->value > 0) {
 		byte *img;
 		int i;

@@ -255,6 +255,8 @@ typedef enum {
 	CGEN_ONE_MINUS_ENTITY,	// grabbed from 1 - entity.modulate
 	CGEN_EXACT_VERTEX,		// tess.vertexColors
 	CGEN_VERTEX,			// tess.vertexColors * tr.identityLight
+	CGEN_EXACT_VERTEX_LIT,	// tess.vertexColors with light direction
+	CGEN_VERTEX_LIT,		// tess.vertexColors * tr.identityLight with light direction
 	CGEN_ONE_MINUS_VERTEX,
 	CGEN_WAVEFORM, // programmatically generated
 	CGEN_LIGHTING_DIFFUSE,
@@ -385,6 +387,14 @@ typedef struct {
 #define NUM_TEXTURE_BUNDLES 2
 #endif
 
+typedef enum {
+	ST_COLORMAP = 0,
+	ST_DIFFUSEMAP,
+	ST_NORMALMAP,
+	ST_NORMALPARALLAXMAP,
+	ST_SPECULARMAP
+} stageType_t;
+
 typedef struct {
 	qboolean active;
 
@@ -396,6 +406,10 @@ typedef struct {
 
 	qboolean isDetail;
 	qboolean depthFragment;
+
+	stageType_t type;
+	vec4_t normalScale;
+	vec4_t specularScale;
 
 #ifdef USE_VULKAN
 	uint32_t tessFlags;
@@ -1197,6 +1211,7 @@ typedef struct {
 
 	int numLightmaps;
 	image_t **lightmaps;
+	image_t **deluxemaps;
 
 	qboolean mergeLightmaps;
 	float lightmapOffset[2]; // current shader lightmap offset
@@ -1225,6 +1240,10 @@ typedef struct {
 #endif
 	vec3_t sunLight; // from the sky shader for this level
 	vec3_t sunDirection;
+	qboolean sunShadows;
+	float sunShadowScale;
+	vec3_t toneMinAvgMaxLevel;
+	vec2_t autoExposureMinMax;
 
 	frontEndCounters_t pc;
 	int frontEndMsec; // not in pc due to clearing issue
@@ -1325,17 +1344,26 @@ extern cvar_t *r_vbo;
 #endif
 extern cvar_t *r_fbo;
 extern cvar_t *r_hdr;
+extern cvar_t *r_anaglyphMode;
 extern cvar_t *r_bloom;
 extern cvar_t *r_bloom_threshold;
 extern cvar_t *r_bloom_intensity;
 extern cvar_t *r_bloom_threshold_mode;
 extern cvar_t *r_bloom_modulate;
 extern cvar_t *r_ext_multisample;
+extern cvar_t *r_ext_framebuffer_multisample;
 extern cvar_t *r_ext_supersample;
 // extern cvar_t	*r_ext_alpha_to_coverage;
 extern cvar_t *r_renderWidth;
 extern cvar_t *r_renderHeight;
 extern cvar_t *r_renderScale;
+extern cvar_t *r_baseNormalX;
+extern cvar_t *r_baseNormalY;
+extern cvar_t *r_baseParallax;
+extern cvar_t *r_baseSpecular;
+extern cvar_t *r_baseGloss;
+extern cvar_t *r_parallaxMapping;
+extern cvar_t *r_pbr;
 #endif
 
 extern cvar_t *r_dlightBacks; // dlight non-facing surfaces for continuity
@@ -1991,5 +2019,11 @@ extern void VBO_Flush(void);
 #endif
 
 int R_GetLightmapCoords(const int lightmapIndex, float *x, float *y);
+
+#ifdef USE_VULKAN
+void R_LoadDDS(const char *filename, byte **pic, int *width, int *height, VkFormat *picFormat, int *numMips,
+			   int *dataSize);
+void R_SaveDDS(const char *filename, byte *pic, int width, int height, int depth);
+#endif
 
 #endif // TR_LOCAL_H

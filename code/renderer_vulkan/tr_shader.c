@@ -720,6 +720,10 @@ static qboolean ParseStage(shaderStage_t *stage, const char **text) {
 	qboolean depthMaskExplicit = qfalse;
 
 	stage->active = qfalse;
+	stage->type = ST_COLORMAP;
+	Vector4Set(stage->normalScale, r_baseNormalX->value, r_baseNormalY->value, 1.0f, r_baseParallax->value);
+	Vector4Set(stage->specularScale, r_baseSpecular->value, r_baseSpecular->value, r_baseSpecular->value,
+			   r_baseGloss->value);
 
 	while (1) {
 		token = COM_ParseExt(text, qtrue);
@@ -743,6 +747,14 @@ static qboolean ParseStage(shaderStage_t *stage, const char **text) {
 
 			if (!Q_stricmp(token, "$whiteimage")) {
 				stage->bundle[0].image[0] = tr.whiteImage;
+				continue;
+			} else if (!Q_stricmp(token, "$deluxemap")) {
+				stage->bundle[0].lightmap = LIGHTMAP_INDEX_SHADER;
+				if (shader.lightmapIndex < 0 || !tr.deluxemaps) {
+					stage->bundle[0].image[0] = tr.whiteImage;
+				} else {
+					stage->bundle[0].image[0] = tr.deluxemaps[shader.lightmapIndex];
+				}
 				continue;
 			} else if (!Q_stricmp(token, "$lightmap")) {
 				stage->bundle[0].lightmap = LIGHTMAP_INDEX_SHADER; // regular lightmap
@@ -975,6 +987,197 @@ static qboolean ParseStage(shaderStage_t *stage, const char **text) {
 
 		}
 		//
+		// stage <type>
+		//
+		else if (!Q_stricmp(token, "stage")) {
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				ri.Printf(PRINT_WARNING, "WARNING: missing parameters for stage in shader '%s'\n", shader.name);
+				continue;
+			}
+
+			if (!Q_stricmp(token, "diffuseMap")) {
+				stage->type = ST_DIFFUSEMAP;
+			} else if (!Q_stricmp(token, "normalMap") || !Q_stricmp(token, "bumpMap")) {
+				stage->type = ST_NORMALMAP;
+				Vector4Set(stage->normalScale, r_baseNormalX->value, r_baseNormalY->value, 1.0f, r_baseParallax->value);
+			} else if (!Q_stricmp(token, "normalParallaxMap") || !Q_stricmp(token, "bumpParallaxMap")) {
+				if (r_parallaxMapping->integer)
+					stage->type = ST_NORMALPARALLAXMAP;
+				else
+					stage->type = ST_NORMALMAP;
+				Vector4Set(stage->normalScale, r_baseNormalX->value, r_baseNormalY->value, 1.0f, r_baseParallax->value);
+			} else if (!Q_stricmp(token, "specularMap")) {
+				stage->type = ST_SPECULARMAP;
+				Vector4Set(stage->specularScale, 1.0f, 1.0f, 1.0f, 1.0f);
+			} else {
+				ri.Printf(PRINT_WARNING, "WARNING: unknown stage parameter '%s' in shader '%s'\n", token, shader.name);
+				continue;
+			}
+		}
+		//
+		// specularReflectance <value>
+		//
+		else if (!Q_stricmp(token, "specularreflectance")) {
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				ri.Printf(PRINT_WARNING, "WARNING: missing parameter for specular reflectance in shader '%s'\n",
+						  shader.name);
+				continue;
+			}
+
+			if (r_pbr->integer) {
+				stage->specularScale[1] = (Q_atof(token) < 0.5f) ? 0.0f : 1.0f;
+			} else {
+				stage->specularScale[0] = stage->specularScale[1] = stage->specularScale[2] = Q_atof(token);
+			}
+		}
+		//
+		// specularExponent <value>
+		//
+		else if (!Q_stricmp(token, "specularexponent")) {
+			float exponent;
+
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				ri.Printf(PRINT_WARNING, "WARNING: missing parameter for specular exponent in shader '%s'\n",
+						  shader.name);
+				continue;
+			}
+
+			exponent = Q_atof(token);
+
+			if (r_pbr->integer) {
+				stage->specularScale[0] = 1.0f - powf(2.0f / (exponent + 2.0f), 0.25f);
+			} else {
+				exponent = Com_Clamp(0.0f, 8190.0f, exponent);
+				stage->specularScale[3] = (log2f(exponent + 2.0f) - 1.0f) / 12.0f;
+			}
+		}
+		//
+		// gloss <value>
+		//
+		else if (!Q_stricmp(token, "gloss")) {
+			float gloss;
+
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				ri.Printf(PRINT_WARNING, "WARNING: missing parameter for gloss in shader '%s'\n", shader.name);
+				continue;
+			}
+
+			gloss = Q_atof(token);
+
+			if (r_pbr->integer)
+				stage->specularScale[0] = 1.0f - exp2f(-3.0f * gloss);
+			else
+				stage->specularScale[3] = gloss;
+		}
+		//
+		// roughness <value>
+		//
+		else if (!Q_stricmp(token, "roughness")) {
+			float roughness;
+
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				ri.Printf(PRINT_WARNING, "WARNING: missing parameter for roughness in shader '%s'\n", shader.name);
+				continue;
+			}
+
+			roughness = Q_atof(token);
+
+			if (r_pbr->integer) {
+				stage->specularScale[0] = 1.0f - roughness;
+			} else {
+				if (roughness >= 0.125f)
+					stage->specularScale[3] = log2f(1.0f / roughness) / 3.0f;
+				else
+					stage->specularScale[3] = 1.0f;
+			}
+		}
+		//
+		// parallaxDepth <value>
+		//
+		else if (!Q_stricmp(token, "parallaxdepth")) {
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				ri.Printf(PRINT_WARNING, "WARNING: missing parameter for parallaxDepth in shader '%s'\n", shader.name);
+				continue;
+			}
+
+			stage->normalScale[3] = Q_atof(token);
+		}
+		//
+		// normalScale <xy> | <x> <y> | <x> <y> <height>
+		//
+		else if (!Q_stricmp(token, "normalscale")) {
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				ri.Printf(PRINT_WARNING, "WARNING: missing parameter for normalScale in shader '%s'\n", shader.name);
+				continue;
+			}
+
+			stage->normalScale[0] = Q_atof(token);
+
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				stage->normalScale[1] = stage->normalScale[0];
+				continue;
+			}
+
+			stage->normalScale[1] = Q_atof(token);
+
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				continue;
+			}
+
+			stage->normalScale[3] = Q_atof(token);
+		}
+		//
+		// specularScale <rgb> <gloss> | <metallic> <smoothness> (PBR) | <r> <g> <b> [<gloss>]
+		//
+		else if (!Q_stricmp(token, "specularscale")) {
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				ri.Printf(PRINT_WARNING, "WARNING: missing parameter for specularScale in shader '%s'\n", shader.name);
+				continue;
+			}
+
+			stage->specularScale[0] = Q_atof(token);
+
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				ri.Printf(PRINT_WARNING, "WARNING: missing parameter for specularScale in shader '%s'\n", shader.name);
+				continue;
+			}
+
+			stage->specularScale[1] = Q_atof(token);
+
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				if (r_pbr->integer) {
+					float smoothness = stage->specularScale[1];
+					stage->specularScale[1] = (stage->specularScale[0] < 0.5f) ? 0.0f : 1.0f;
+					stage->specularScale[0] = smoothness;
+				} else {
+					stage->specularScale[3] = stage->specularScale[1];
+					stage->specularScale[1] = stage->specularScale[2] = stage->specularScale[0];
+				}
+				continue;
+			}
+
+			stage->specularScale[2] = Q_atof(token);
+
+			token = COM_ParseExt(text, qfalse);
+			if (token[0] == 0) {
+				continue;
+			}
+
+			stage->specularScale[3] = Q_atof(token);
+		}
+		//
 		// rgbGen
 		//
 		else if (!Q_stricmp(token, "rgbGen")) {
@@ -1013,6 +1216,13 @@ static qboolean ParseStage(shaderStage_t *stage, const char **text) {
 				}
 			} else if (!Q_stricmp(token, "exactVertex")) {
 				stage->bundle[0].rgbGen = CGEN_EXACT_VERTEX;
+			} else if (!Q_stricmp(token, "vertexLit")) {
+				stage->bundle[0].rgbGen = CGEN_VERTEX_LIT;
+				if (stage->bundle[0].alphaGen == AGEN_IDENTITY) {
+					stage->bundle[0].alphaGen = AGEN_VERTEX;
+				}
+			} else if (!Q_stricmp(token, "exactVertexLit")) {
+				stage->bundle[0].rgbGen = CGEN_EXACT_VERTEX_LIT;
 			} else if (!Q_stricmp(token, "lightingDiffuse")) {
 				stage->bundle[0].rgbGen = CGEN_LIGHTING_DIFFUSE;
 			} else if (!Q_stricmp(token, "oneMinusVertex")) {
@@ -1864,6 +2074,23 @@ static qboolean ParseShader(const char **text) {
 		}
 		// sun parms
 		else if (R_ParseShaderSun(token, text, &shader.sun)) {
+			continue;
+		}
+		// tonemap parms
+		else if (!Q_stricmp(token, "q3gl2_tonemap")) {
+			token = COM_ParseExt(text, qfalse);
+			tr.toneMinAvgMaxLevel[0] = Q_atof(token);
+			token = COM_ParseExt(text, qfalse);
+			tr.toneMinAvgMaxLevel[1] = Q_atof(token);
+			token = COM_ParseExt(text, qfalse);
+			tr.toneMinAvgMaxLevel[2] = Q_atof(token);
+
+			token = COM_ParseExt(text, qfalse);
+			tr.autoExposureMinMax[0] = Q_atof(token);
+			token = COM_ParseExt(text, qfalse);
+			tr.autoExposureMinMax[1] = Q_atof(token);
+
+			SkipRestOfLine(text);
 			continue;
 		} else if (!Q_stricmp(token, "deformVertexes")) {
 			ParseDeform(text);
@@ -3050,9 +3277,11 @@ static shader_t *FinishShader(void) {
 		}
 
 		//
-		// ditch this stage if it's detail and detail textures are disabled
+		// ditch this stage if it's detail and detail textures are disabled,
+		// or if it is an auxiliary GL2 material map stage not yet handled by lightall
 		//
-		if (pStage->isDetail && !r_detailTextures->integer) {
+		if ((pStage->isDetail && !r_detailTextures->integer) || pStage->type == ST_NORMALMAP ||
+			pStage->type == ST_NORMALPARALLAXMAP || pStage->type == ST_SPECULARMAP) {
 			int index;
 
 			for (index = stage + 1; index < MAX_SHADER_STAGES; index++) {
@@ -3158,7 +3387,8 @@ static shader_t *FinishShader(void) {
 			pStage->bundle[0].alphaGen = AGEN_SKIP;
 		else if (pStage->bundle[0].rgbGen == CGEN_CONST && pStage->bundle[0].alphaGen == AGEN_CONST)
 			pStage->bundle[0].alphaGen = AGEN_SKIP;
-		else if (pStage->bundle[0].rgbGen == CGEN_VERTEX && pStage->bundle[0].alphaGen == AGEN_VERTEX)
+		else if ((pStage->bundle[0].rgbGen == CGEN_VERTEX || pStage->bundle[0].rgbGen == CGEN_VERTEX_LIT) &&
+				 pStage->bundle[0].alphaGen == AGEN_VERTEX)
 			pStage->bundle[0].alphaGen = AGEN_SKIP;
 	}
 
@@ -4092,7 +4322,7 @@ void R_ShaderList_f(void) {
 
 #define MAX_SHADER_FILES 16384
 
-static int loadShaderBuffers(char **shaderFiles, const int numShaderFiles, char **buffers) {
+static int loadShaderBuffers(char **shaderFiles, const int numShaderFiles, char **buffers, qboolean checkMtr) {
 	char filename[MAX_QPATH + 8];
 	char shaderName[MAX_QPATH];
 	const char *p, *token;
@@ -4104,7 +4334,18 @@ static int loadShaderBuffers(char **shaderFiles, const int numShaderFiles, char 
 
 	// load and parse shader files
 	for (i = 0; i < numShaderFiles; i++) {
-		Com_sprintf(filename, sizeof(filename), "scripts/%s", shaderFiles[i]);
+		if (checkMtr) {
+			char *ext;
+			Com_sprintf(filename, sizeof(filename), "scripts/%s", shaderFiles[i]);
+			if ((ext = strrchr(filename, '.')) != NULL) {
+				Q_strncpyz(ext, ".mtr", sizeof(filename) - (size_t)(ext - filename));
+			}
+			if (ri.FS_ReadFile(filename, NULL) <= 0) {
+				Com_sprintf(filename, sizeof(filename), "scripts/%s", shaderFiles[i]);
+			}
+		} else {
+			Com_sprintf(filename, sizeof(filename), "scripts/%s", shaderFiles[i]);
+		}
 		// ri.Printf( PRINT_DEVELOPER, "...loading '%s'\n", filename );
 		summand = ri.FS_ReadFile(filename, (void **)&buffers[i]);
 
@@ -4238,8 +4479,8 @@ static void ScanAndLoadShaderFiles(void) {
 	}
 
 	sum = 0;
-	sum += loadShaderBuffers(shaderxFiles, numShaderxFiles, xbuffers);
-	sum += loadShaderBuffers(shaderFiles, numShaderFiles, buffers);
+	sum += loadShaderBuffers(shaderxFiles, numShaderxFiles, xbuffers, qfalse);
+	sum += loadShaderBuffers(shaderFiles, numShaderFiles, buffers, qtrue);
 
 	// build single large buffer
 	s_shaderText = ri.Hunk_Alloc(sum + numShaderxFiles * 2 + numShaderFiles * 2 + 1, h_low);

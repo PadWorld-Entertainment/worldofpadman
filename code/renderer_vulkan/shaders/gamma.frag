@@ -51,7 +51,7 @@ void main() {
 	}
 
 	if (gamma != 1.0) {
-		out_color = vec4(pow(base, vec3(gamma)) * obScale, 1);
+		out_color = vec4(pow(max(base, vec3(0.0)), vec3(gamma)) * obScale, 1);
 	} else {
 		out_color = vec4(base * obScale, 1);
 	}

@@ -101,6 +101,8 @@ static qboolean isStaticRGBgen(colorGen_t cgen) {
 	case CGEN_ONE_MINUS_ENTITY:	 // grabbed from 1 - entity.modulate
 	case CGEN_EXACT_VERTEX:		 // tess.vertexColors
 	case CGEN_VERTEX:			 // tess.vertexColors * tr.identityLight
+	case CGEN_EXACT_VERTEX_LIT:	 // tess.vertexColors
+	case CGEN_VERTEX_LIT:		 // tess.vertexColors * tr.identityLight
 	case CGEN_ONE_MINUS_VERTEX:
 	// case CGEN_WAVEFORM:			// programmatically generated
 	case CGEN_LIGHTING_DIFFUSE:

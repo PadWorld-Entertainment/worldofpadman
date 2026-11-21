@@ -638,6 +638,7 @@ void R_ComputeColors(const int b, vkColor_t *dest, const shaderStage_t *pStage) 
 		RB_CalcDiffuseColor((unsigned char *)dest);
 		break;
 	case CGEN_EXACT_VERTEX:
+	case CGEN_EXACT_VERTEX_LIT:
 		Com_Memcpy(dest, tess.vertexColors, tess.numVertexes * sizeof(tess.vertexColors[0]));
 		break;
 	case CGEN_CONST:
@@ -646,6 +647,7 @@ void R_ComputeColors(const int b, vkColor_t *dest, const shaderStage_t *pStage) 
 		}
 		break;
 	case CGEN_VERTEX:
+	case CGEN_VERTEX_LIT:
 		if (tr.identityLight == 1) {
 			Com_Memcpy(dest, tess.vertexColors, tess.numVertexes * sizeof(tess.vertexColors[0]));
 		} else {
@@ -697,8 +699,9 @@ void R_ComputeColors(const int b, vkColor_t *dest, const shaderStage_t *pStage) 
 	case AGEN_SKIP:
 		break;
 	case AGEN_IDENTITY:
-		if ((pStage->bundle[b].rgbGen == CGEN_VERTEX && tr.identityLight != 1) ||
-			pStage->bundle[b].rgbGen != CGEN_VERTEX) {
+		if (((pStage->bundle[b].rgbGen == CGEN_VERTEX || pStage->bundle[b].rgbGen == CGEN_VERTEX_LIT) &&
+			 tr.identityLight != 1) ||
+			(pStage->bundle[b].rgbGen != CGEN_VERTEX && pStage->bundle[b].rgbGen != CGEN_VERTEX_LIT)) {
 			for (i = 0; i < tess.numVertexes; i++) {
 				dest[i].rgba[3] = 255;
 			}

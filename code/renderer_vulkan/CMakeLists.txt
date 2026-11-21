@@ -7,6 +7,7 @@ set(SRCS
 	tr_cmds.c
 	tr_curve.c
 	tr_image.c
+	tr_image_dds.c
 	tr_init.c
 	tr_light.c
 	tr_main.c

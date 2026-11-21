@@ -214,9 +214,27 @@ const char *vk_format_string(VkFormat format) {
 		CASE_STR(VK_FORMAT_B4G4R4A4_UNORM_PACK16);
 		CASE_STR(VK_FORMAT_R4G4B4A4_UNORM_PACK16);
 		CASE_STR(VK_FORMAT_R16G16B16A16_UNORM);
+		CASE_STR(VK_FORMAT_R16G16B16A16_SFLOAT);
 		CASE_STR(VK_FORMAT_A2B10G10R10_UNORM_PACK32);
 		CASE_STR(VK_FORMAT_A2R10G10B10_UNORM_PACK32);
 		CASE_STR(VK_FORMAT_B10G11R11_UFLOAT_PACK32);
+		// compressed formats
+		CASE_STR(VK_FORMAT_BC1_RGB_UNORM_BLOCK);
+		CASE_STR(VK_FORMAT_BC1_RGB_SRGB_BLOCK);
+		CASE_STR(VK_FORMAT_BC1_RGBA_UNORM_BLOCK);
+		CASE_STR(VK_FORMAT_BC1_RGBA_SRGB_BLOCK);
+		CASE_STR(VK_FORMAT_BC2_UNORM_BLOCK);
+		CASE_STR(VK_FORMAT_BC2_SRGB_BLOCK);
+		CASE_STR(VK_FORMAT_BC3_UNORM_BLOCK);
+		CASE_STR(VK_FORMAT_BC3_SRGB_BLOCK);
+		CASE_STR(VK_FORMAT_BC4_UNORM_BLOCK);
+		CASE_STR(VK_FORMAT_BC4_SNORM_BLOCK);
+		CASE_STR(VK_FORMAT_BC5_UNORM_BLOCK);
+		CASE_STR(VK_FORMAT_BC5_SNORM_BLOCK);
+		CASE_STR(VK_FORMAT_BC6H_UFLOAT_BLOCK);
+		CASE_STR(VK_FORMAT_BC6H_SFLOAT_BLOCK);
+		CASE_STR(VK_FORMAT_BC7_UNORM_BLOCK);
+		CASE_STR(VK_FORMAT_BC7_SRGB_BLOCK);
 		// depth formats
 		CASE_STR(VK_FORMAT_D16_UNORM);
 		CASE_STR(VK_FORMAT_D16_UNORM_S8_UINT);
@@ -1438,7 +1456,7 @@ static qboolean vk_blit_enabled(VkPhysicalDevice physical_device, const VkFormat
 	return qtrue;
 }
 
-static VkFormat get_hdr_format(VkFormat base_format) {
+static VkFormat get_hdr_format(VkPhysicalDevice physical_device, VkFormat base_format) {
 	if (r_fbo->integer == 0) {
 		return base_format;
 	}
@@ -1446,8 +1464,24 @@ static VkFormat get_hdr_format(VkFormat base_format) {
 	switch (r_hdr->integer) {
 	case -1:
 		return VK_FORMAT_B4G4R4A4_UNORM_PACK16;
-	case 1:
-		return VK_FORMAT_R16G16B16A16_UNORM;
+	case 1: {
+		VkFormatProperties props;
+		const VkFormatFeatureFlags required =
+			VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT |
+			VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+
+		qvkGetPhysicalDeviceFormatProperties(physical_device, VK_FORMAT_R16G16B16A16_SFLOAT, &props);
+		if ((props.optimalTilingFeatures & required) == required) {
+			return VK_FORMAT_R16G16B16A16_SFLOAT;
+		}
+
+		qvkGetPhysicalDeviceFormatProperties(physical_device, VK_FORMAT_R16G16B16A16_UNORM, &props);
+		if ((props.optimalTilingFeatures & required) == required) {
+			return VK_FORMAT_R16G16B16A16_UNORM;
+		}
+
+		return base_format;
+	}
 	default:
 		return base_format;
 	}
@@ -1561,7 +1595,7 @@ static qboolean vk_select_surface_format(VkPhysicalDevice physical_device, VkSur
 static void setup_surface_formats(VkPhysicalDevice physical_device) {
 	vk.depth_format = get_depth_format(physical_device);
 
-	vk.color_format = get_hdr_format(vk.base_format.format);
+	vk.color_format = get_hdr_format(physical_device, vk.base_format.format);
 
 	vk.capture_format = VK_FORMAT_R8G8B8A8_UNORM;
 
@@ -1800,6 +1834,11 @@ static qboolean vk_create_device(VkPhysicalDevice physical_device, int device_in
 		if (r_ext_texture_filter_anisotropic->integer && device_features.samplerAnisotropy) {
 			features.samplerAnisotropy = VK_TRUE;
 			vk.samplerAnisotropy = qtrue;
+		}
+
+		if (device_features.textureCompressionBC) {
+			features.textureCompressionBC = VK_TRUE;
+			vk.textureCompressionBC = qtrue;
 		}
 
 		device_desc.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -3925,29 +3964,36 @@ void vk_initialize(void) {
 	vk.windowAdjusted = qfalse;
 	vk.blitX0 = vk.blitY0 = 0;
 
+	vk.color_write_mask =
+		VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+
 	vk_set_render_scale();
 
-	if (r_fbo->integer) {
-		vk.fboActive = qtrue;
-		if (r_ext_multisample->integer) {
-			vk.msaaActive = qtrue;
+	{
+		const int msaa = r_ext_multisample->integer ? r_ext_multisample->integer : r_ext_framebuffer_multisample->integer;
+
+		if (r_fbo->integer) {
+			vk.fboActive = qtrue;
+			if (msaa) {
+				vk.msaaActive = qtrue;
+			}
+		} else {
+			vk.fboActive = qfalse;
 		}
-	} else {
-		vk.fboActive = qfalse;
-	}
 
-	// multisampling
+		// multisampling
 
-	vkMaxSamples = MIN(props.limits.sampledImageColorSampleCounts, props.limits.sampledImageDepthSampleCounts);
+		vkMaxSamples = MIN(props.limits.sampledImageColorSampleCounts, props.limits.sampledImageDepthSampleCounts);
 
-	if (/*vk.fboActive &&*/ vk.msaaActive) {
-		VkSampleCountFlags mask = vkMaxSamples;
-		vkSamples = MAX(log2pad(r_ext_multisample->integer, 1), VK_SAMPLE_COUNT_2_BIT);
-		while (vkSamples > mask)
-			vkSamples >>= 1;
-		ri.Printf(PRINT_ALL, "...using %ix MSAA\n", vkSamples);
-	} else {
-		vkSamples = VK_SAMPLE_COUNT_1_BIT;
+		if (/*vk.fboActive &&*/ vk.msaaActive) {
+			VkSampleCountFlags mask = vkMaxSamples;
+			vkSamples = MAX(log2pad(msaa, 1), VK_SAMPLE_COUNT_2_BIT);
+			while (vkSamples > mask)
+				vkSamples >>= 1;
+			ri.Printf(PRINT_ALL, "...using %ix MSAA\n", vkSamples);
+		} else {
+			vkSamples = VK_SAMPLE_COUNT_1_BIT;
+		}
 	}
 
 	vk.screenMapSamples = MIN(vkMaxSamples, VK_SAMPLE_COUNT_4_BIT);
@@ -4035,7 +4081,10 @@ void vk_initialize(void) {
 	else
 		glConfig.textureEnvAddAvailable = qfalse;
 
-	glConfig.textureCompression = TC_NONE;
+	if (vk.textureCompressionBC && r_ext_compressed_textures->integer)
+		glConfig.textureCompression = TC_S3TC_ARB;
+	else
+		glConfig.textureCompression = TC_NONE;
 	glConfig.haveClampToEdge = qtrue;
 	glConfig.textureFilterAnisotropic = vk.samplerAnisotropy;
 	glConfig.maxAnisotropy = (int)vk.maxAnisotropy;
@@ -4856,6 +4905,63 @@ static const byte *resample_image_data(const int target_format, const byte *data
 	}
 }
 
+qboolean vk_format_is_compressed(VkFormat format) {
+	switch (format) {
+	case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
+	case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
+	case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+	case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+	case VK_FORMAT_BC2_UNORM_BLOCK:
+	case VK_FORMAT_BC2_SRGB_BLOCK:
+	case VK_FORMAT_BC3_UNORM_BLOCK:
+	case VK_FORMAT_BC3_SRGB_BLOCK:
+	case VK_FORMAT_BC4_UNORM_BLOCK:
+	case VK_FORMAT_BC4_SNORM_BLOCK:
+	case VK_FORMAT_BC5_UNORM_BLOCK:
+	case VK_FORMAT_BC5_SNORM_BLOCK:
+	case VK_FORMAT_BC6H_UFLOAT_BLOCK:
+	case VK_FORMAT_BC6H_SFLOAT_BLOCK:
+	case VK_FORMAT_BC7_UNORM_BLOCK:
+	case VK_FORMAT_BC7_SRGB_BLOCK:
+		return qtrue;
+	default:
+		return qfalse;
+	}
+}
+
+static int vk_format_block_size(VkFormat format) {
+	switch (format) {
+	case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
+	case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
+	case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+	case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+	case VK_FORMAT_BC4_UNORM_BLOCK:
+	case VK_FORMAT_BC4_SNORM_BLOCK:
+		return 8;
+	case VK_FORMAT_BC2_UNORM_BLOCK:
+	case VK_FORMAT_BC2_SRGB_BLOCK:
+	case VK_FORMAT_BC3_UNORM_BLOCK:
+	case VK_FORMAT_BC3_SRGB_BLOCK:
+	case VK_FORMAT_BC5_UNORM_BLOCK:
+	case VK_FORMAT_BC5_SNORM_BLOCK:
+	case VK_FORMAT_BC6H_UFLOAT_BLOCK:
+	case VK_FORMAT_BC6H_SFLOAT_BLOCK:
+	case VK_FORMAT_BC7_UNORM_BLOCK:
+	case VK_FORMAT_BC7_SRGB_BLOCK:
+		return 16;
+	default:
+		return 4;
+	}
+}
+
+qboolean vk_format_is_sampled_supported(VkFormat format) {
+	VkFormatProperties props;
+	if (!vk.physical_device)
+		return qfalse;
+	qvkGetPhysicalDeviceFormatProperties(vk.physical_device, format, &props);
+	return (props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0 ? qtrue : qfalse;
+}
+
 void vk_upload_image_data(image_t *image, int x, int y, int width, int height, int mipmaps, const byte *pixels,
 						  int size, qboolean update) {
 
@@ -4864,13 +4970,25 @@ void vk_upload_image_data(image_t *image, int x, int y, int width, int height, i
 	VkBufferImageCopy region;
 	const byte *buf;
 	int n;
+	qboolean compressed = vk_format_is_compressed(image->internalFormat);
+	int block_size = compressed ? vk_format_block_size(image->internalFormat) : 0;
 
 	int num_regions = 0;
 	int buffer_size = 0;
 
-	buf = resample_image_data(image->internalFormat, pixels, size, &n /*bpp*/);
+	buf = compressed ? pixels : resample_image_data(image->internalFormat, pixels, size, &n /*bpp*/);
 
 	while (qtrue) {
+		int mip_bytes;
+
+		if (compressed) {
+			mip_bytes = ((width + 3) / 4) * ((height + 3) / 4) * block_size;
+			if (buffer_size + mip_bytes > size)
+				break;
+		} else {
+			mip_bytes = width * height * n;
+		}
+
 		Com_Memset(&region, 0, sizeof(region));
 		region.bufferOffset = buffer_size;
 		region.bufferRowLength = 0;
@@ -4889,7 +5007,7 @@ void vk_upload_image_data(image_t *image, int x, int y, int width, int height, i
 		regions[num_regions] = region;
 		num_regions++;
 
-		buffer_size += width * height * n;
+		buffer_size += mip_bytes;
 
 		if (num_regions >= mipmaps || (width == 1 && height == 1) || num_regions >= ARRAY_LEN(regions))
 			break;
@@ -4904,6 +5022,13 @@ void vk_upload_image_data(image_t *image, int x, int y, int width, int height, i
 		height >>= 1;
 		if (height < 1)
 			height = 1;
+	}
+
+	if (num_regions == 0) {
+		if (buf != pixels) {
+			ri.Hunk_FreeTempMemory((void *)buf);
+		}
+		return;
 	}
 
 #ifdef USE_UPLOAD_QUEUE
@@ -6424,6 +6549,8 @@ VkPipeline create_pipeline(const Vk_Pipeline_Def *def, renderPass_t renderPassIn
 	if (def->shadow_phase == SHADOW_EDGES || def->shader_type == TYPE_SIGNLE_TEXTURE_DF ||
 		def->shader_type == TYPE_DOT) {
 		attachment_blend_state.colorWriteMask = 0;
+	} else if (def->color_mask) {
+		attachment_blend_state.colorWriteMask = (VkColorComponentFlags)(def->color_mask & 0x0F);
 	} else {
 		attachment_blend_state.colorWriteMask =
 			VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -7086,8 +7213,31 @@ static void vk_bind_descriptor_sets(void) {
 	vk.cmd->descriptor_set.start = ~0U;
 }
 
+void vk_set_color_mask(qboolean r, qboolean g, qboolean b, qboolean a) {
+	VkColorComponentFlags mask = 0;
+	if (r)
+		mask |= VK_COLOR_COMPONENT_R_BIT;
+	if (g)
+		mask |= VK_COLOR_COMPONENT_G_BIT;
+	if (b)
+		mask |= VK_COLOR_COMPONENT_B_BIT;
+	if (a)
+		mask |= VK_COLOR_COMPONENT_A_BIT;
+	vk.color_write_mask = mask;
+}
+
 void vk_bind_pipeline(uint32_t pipeline) {
 	VkPipeline vkpipe;
+
+	if (vk.color_write_mask !=
+		(VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT)) {
+		if (pipeline < vk.pipelines_count) {
+			Vk_Pipeline_Def def;
+			vk_get_pipeline_def(pipeline, &def);
+			def.color_mask = (uint8_t)(0x10 | (vk.color_write_mask & 0x0F));
+			pipeline = vk_find_pipeline_ext(0, &def, qfalse);
+		}
+	}
 
 	vkpipe = vk_gen_pipeline(pipeline);
 
@@ -7290,6 +7440,21 @@ static qboolean vk_find_screenmap_drawsurfs(void) {
 			db_cmd = (const drawBufferCommand_t *)curCmd;
 			curCmd = (const void *)(db_cmd + 1);
 			break;
+		case RC_COLORMASK: {
+			const colorMaskCommand_t *cm_cmd = (const colorMaskCommand_t *)curCmd;
+			curCmd = (const void *)(cm_cmd + 1);
+			break;
+		}
+		case RC_CLEARDEPTH: {
+			const clearDepthCommand_t *cd_cmd = (const clearDepthCommand_t *)curCmd;
+			curCmd = (const void *)(cd_cmd + 1);
+			break;
+		}
+		case RC_CLEARCOLOR: {
+			const clearColorCommand_t *cc_cmd = (const clearColorCommand_t *)curCmd;
+			curCmd = (const void *)(cc_cmd + 1);
+			break;
+		}
 		case RC_DRAW_SURFS:
 			ds_cmd = (const drawSurfsCommand_t *)curCmd;
 			return ds_cmd->refdef.needScreenMap;
@@ -7309,6 +7474,9 @@ void vk_begin_frame(void) {
 
 	if (vk.frame_count++) // might happen during stereo rendering
 		return;
+
+	vk.color_write_mask =
+		VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
 
 #ifdef USE_UPLOAD_QUEUE
 	vk_flush_staging_buffer(qtrue);
@@ -7629,6 +7797,36 @@ static qboolean is_bgr(VkFormat format) {
 	}
 }
 
+static float half_to_float(uint16_t h) {
+	const uint32_t sign = (uint32_t)(h & 0x8000u) << 16;
+	const uint32_t exp = (h >> 10) & 0x1Fu;
+	const uint32_t mant = h & 0x03FFu;
+	uint32_t f;
+	float out;
+
+	if (exp == 0) {
+		if (mant == 0) {
+			f = sign;
+		} else {
+			uint32_t m = mant;
+			uint32_t e = 127 - 14;
+			while ((m & 0x0400u) == 0) {
+				m <<= 1;
+				e--;
+			}
+			m &= 0x03FFu;
+			f = sign | (e << 23) | (m << 13);
+		}
+	} else if (exp == 31) {
+		f = sign | (0xFFu << 23) | (mant << 13);
+	} else {
+		f = sign | ((exp + (127 - 15)) << 23) | (mant << 13);
+	}
+
+	Com_Memcpy(&out, &f, sizeof(out));
+	return out;
+}
+
 void vk_read_pixels(byte *buffer, uint32_t width, uint32_t height) {
 	VkCommandBuffer command_buffer;
 	VkDeviceMemory memory;
@@ -7804,6 +8002,7 @@ void vk_read_pixels(byte *buffer, uint32_t width, uint32_t height) {
 		pixel_width = 2;
 		break;
 	case VK_FORMAT_R16G16B16A16_UNORM:
+	case VK_FORMAT_R16G16B16A16_SFLOAT:
 		pixel_width = 8;
 		break;
 	default:
@@ -7834,10 +8033,24 @@ void vk_read_pixels(byte *buffer, uint32_t width, uint32_t height) {
 
 		case 8: {
 			const uint16_t *src = (uint16_t *)data;
-			for (n = 0; n < width; n++) {
-				buffer_ptr[n * 3 + 0] = src[n * 4 + 0] >> 8;
-				buffer_ptr[n * 3 + 1] = src[n * 4 + 1] >> 8;
-				buffer_ptr[n * 3 + 2] = src[n * 4 + 2] >> 8;
+			if (vk.capture_format == VK_FORMAT_R16G16B16A16_SFLOAT) {
+				for (n = 0; n < width; n++) {
+					for (int c = 0; c < 3; c++) {
+						float v = half_to_float(src[n * 4 + c]);
+						if (!(v > 0.0f)) {
+							v = 0.0f;
+						} else if (v > 1.0f) {
+							v = 1.0f;
+						}
+						buffer_ptr[n * 3 + c] = (byte)(v * 255.0f + 0.5f);
+					}
+				}
+			} else {
+				for (n = 0; n < width; n++) {
+					buffer_ptr[n * 3 + 0] = src[n * 4 + 0] >> 8;
+					buffer_ptr[n * 3 + 1] = src[n * 4 + 1] >> 8;
+					buffer_ptr[n * 3 + 2] = src[n * 4 + 2] >> 8;
+				}
 			}
 		} break;
 		}

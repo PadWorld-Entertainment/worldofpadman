@@ -2371,6 +2371,9 @@ static void R_LoadWorldSun(void) {
 	const shaderSun_t *sun = NULL;
 	int i;
 
+	tr.sunShadows = qfalse;
+	tr.sunShadowScale = 0.5f;
+
 	for (i = 0; i < s_worldData.numsurfaces; i++) {
 		const shader_t *shader = s_worldData.surfaces[i].shader;
 		if (shader->remappedShader)
@@ -2383,6 +2386,10 @@ static void R_LoadWorldSun(void) {
 	if (sun) {
 		VectorCopy(sun->direction, tr.sunDirection);
 		VectorCopy(sun->light, tr.sunLight);
+		if (sun->type == SHADER_SUN_GL2) {
+			tr.sunShadows = qtrue;
+			tr.sunShadowScale = sun->hasShadowScale ? sun->shadowScale : 0.5f;
+		}
 	}
 	R_SetMapSunDirection(sun);
 }
@@ -2427,6 +2434,13 @@ void RE_LoadWorldMap(const char *name) {
 	}
 
 	tr.mapLoading = qtrue;
+
+	// Reset per-map tonemap defaults so sky/map q3gl2_tonemap overrides cleanly apply
+	tr.toneMinAvgMaxLevel[0] = 0.25f;
+	tr.toneMinAvgMaxLevel[1] = 0.5f;
+	tr.toneMinAvgMaxLevel[2] = 1.0f;
+	tr.autoExposureMinMax[0] = -2.0f;
+	tr.autoExposureMinMax[1] = 2.0f;
 
 	// clear tr.world so if the level fails to load, the next
 	// try will not look at the partially loaded version

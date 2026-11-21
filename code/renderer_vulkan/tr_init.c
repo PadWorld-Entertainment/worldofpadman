@@ -59,7 +59,7 @@ cvar_t *r_stereoSeparation;
 
 cvar_t *r_skipBackEnd;
 
-// cvar_t	*r_anaglyphMode;
+cvar_t *r_anaglyphMode;
 
 cvar_t *r_greyscale;
 cvar_t *r_dither;
@@ -96,6 +96,14 @@ cvar_t *r_renderWidth;
 cvar_t *r_renderHeight;
 cvar_t *r_renderScale;
 cvar_t *r_ext_supersample;
+cvar_t *r_ext_framebuffer_multisample;
+cvar_t *r_baseNormalX;
+cvar_t *r_baseNormalY;
+cvar_t *r_baseParallax;
+cvar_t *r_baseSpecular;
+cvar_t *r_baseGloss;
+cvar_t *r_parallaxMapping;
+cvar_t *r_pbr;
 #endif // USE_VULKAN
 
 cvar_t *r_dlightBacks;
@@ -1299,6 +1307,8 @@ static void GfxInfo(void) {
 		ri.Printf(PRINT_ALL, " capture: %s\n", vk_format_string(vk.capture_format));
 	}
 	ri.Printf(PRINT_ALL, " depth: %s\n", vk_format_string(vk.depth_format));
+	ri.Printf(PRINT_ALL, " compressed textures (BC): %s\n",
+			  (vk.textureCompressionBC && r_ext_compressed_textures->integer) ? "enabled" : "disabled");
 #endif
 	if (glConfig.isFullscreen) {
 		char modefs[MAX_CVAR_VALUE_STRING];
@@ -1575,9 +1585,12 @@ static void R_Register(void) {
 	r_directedScale = ri.Cvar_Get("r_directedScale", "1", CVAR_CHEAT);
 	ri.Cvar_SetDescription(r_directedScale, "Light grid direct light scaling on entity models.");
 
-	// r_anaglyphMode = ri.Cvar_Get( "r_anaglyphMode", "0", CVAR_ARCHIVE_ND | CVAR_LATCH );
-	// ri.Cvar_SetDescription( r_anaglyphMode, "Enable rendering of anaglyph images. Valid options for 3D glasses
-	// types:\n 0: Disabled\n 1: Red-cyan\n 2: Red-blue\n 3: Red-green\n 4: Green-magenta" );
+	r_anaglyphMode = ri.Cvar_Get("r_anaglyphMode", "0", CVAR_ARCHIVE);
+	ri.Cvar_CheckRange(r_anaglyphMode, 0, 8, qtrue);
+	ri.Cvar_SetDescription(
+		r_anaglyphMode,
+		"Enable rendering of anaglyph images. Valid options for 3D glasses types:\n"
+		" 0: Disabled\n 1: Red-cyan\n 2: Red-blue\n 3: Red-green\n 4: Green-magenta\n 5-8: Swapped eyes");
 
 	r_greyscale = ri.Cvar_Get("r_greyscale", "0", CVAR_ARCHIVE_ND);
 	ri.Cvar_CheckRange(r_greyscale, -1, 1, qfalse);
@@ -1754,8 +1767,8 @@ static void R_Register(void) {
 	ri.Cvar_SetDescription(r_hdr,
 						   "Enables high dynamic range frame buffer texture format. Requires \\r_fbo 1.\n -1: 4-bit, "
 						   "for testing purposes, heavy color banding, might not work on all systems\n  0: 8 bit, "
-						   "default, moderate color banding with multi-stage shaders\n  1: 16 bit, enhanced blending "
-						   "precision, no color banding, might decrease performance on AMD / Intel GPUs\n");
+						   "default, moderate color banding with multi-stage shaders\n  1: RGBA16F floating-point HDR "
+						   "(falls back to UNORM if unsupported)\n");
 	r_bloom = ri.Cvar_Get("r_bloom", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
 	ri.Cvar_CheckRange(r_bloom, 0, 1, qtrue);
 	ri.Cvar_SetDescription(r_bloom, "Enables bloom post-processing effect. Requires \\r_fbo 1.");
@@ -1764,6 +1777,28 @@ static void R_Register(void) {
 	ri.Cvar_CheckRange(r_ext_multisample, 0, 64, qtrue);
 	ri.Cvar_SetDescription(r_ext_multisample,
 						   "For anti-aliasing geometry edges, valid values: 0|2|4|6|8. Requires \\r_fbo 1.");
+
+	r_ext_framebuffer_multisample = ri.Cvar_Get("r_ext_framebuffer_multisample", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_ext_framebuffer_multisample, 0, 64, qtrue);
+	ri.Cvar_SetDescription(r_ext_framebuffer_multisample,
+						   "Alias for \\r_ext_multisample (GL2 UI compatibility). Requires \\r_fbo 1.");
+
+	r_baseNormalX = ri.Cvar_Get("r_baseNormalX", "1.0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_baseNormalX, "Default normal map X scale.");
+	r_baseNormalY = ri.Cvar_Get("r_baseNormalY", "1.0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_baseNormalY, "Default normal map Y scale.");
+	r_baseParallax = ri.Cvar_Get("r_baseParallax", "0.05", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_baseParallax, "Default parallax mapping depth.");
+	r_baseSpecular = ri.Cvar_Get("r_baseSpecular", "0.04", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_baseSpecular, "Default specular reflectance.");
+	r_baseGloss = ri.Cvar_Get("r_baseGloss", "0.3", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_baseGloss, "Default specular gloss.");
+	r_parallaxMapping = ri.Cvar_Get("r_parallaxMapping", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_parallaxMapping, 0, 2, qtrue);
+	ri.Cvar_SetDescription(r_parallaxMapping, "Enable parallax mapping for materials (0: off, 1: POM, 2: Relief).");
+	r_pbr = ri.Cvar_Get("r_pbr", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_pbr, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_pbr, "Enable physically based rendering material interpretation.");
 
 	r_ext_supersample = ri.Cvar_Get("r_ext_supersample", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
 	ri.Cvar_CheckRange(r_ext_supersample, 0, 1, qtrue);
@@ -1810,6 +1845,12 @@ void R_Init(void) {
 
 	// clear all our internal state
 	Com_Memset(&tr, 0, sizeof(tr));
+	tr.sunShadowScale = 0.5f;
+	tr.toneMinAvgMaxLevel[0] = 0.25f;
+	tr.toneMinAvgMaxLevel[1] = 0.5f;
+	tr.toneMinAvgMaxLevel[2] = 1.0f;
+	tr.autoExposureMinMax[0] = -2.0f;
+	tr.autoExposureMinMax[1] = 2.0f;
 	Com_Memset(&backEnd, 0, sizeof(backEnd));
 	Com_Memset(&tess, 0, sizeof(tess));
 	Com_Memset(&glState, 0, sizeof(glState));

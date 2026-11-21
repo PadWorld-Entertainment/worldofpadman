@@ -1510,8 +1510,10 @@ RB_ColorMask
 */
 static const void *RB_ColorMask(const void *data) {
 	const colorMaskCommand_t *cmd = data;
+
+	RB_EndSurface();
 #ifdef USE_VULKAN
-	// TODO: implement! ZZZZZZZZZZZ
+	vk_set_color_mask(cmd->rgba[0] != 0, cmd->rgba[1] != 0, cmd->rgba[2] != 0, cmd->rgba[3] != 0);
 #else
 	qglColorMask(cmd->rgba[0], cmd->rgba[1], cmd->rgba[2], cmd->rgba[3]);
 #endif
