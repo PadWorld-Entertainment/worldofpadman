@@ -2673,16 +2673,17 @@ void RE_LoadWorldMap(const char *name) {
 	R_LoadLightGrid(&header->lumps[LUMP_LIGHTGRID]);
 	R_LoadWorldSun();
 
-	tr.mapLoading = qfalse;
-
-	s_worldData.dataSize = (byte *)ri.Hunk_Alloc(0, h_low) - startMarker;
-
 	// expose world before VBO build so R_LightForPoint / lightdir queries can access lightGridData
+	// while keeping tr.mapLoading true so RB_SurfaceGrid uses fixed VBO LoD error
 	tr.world = &s_worldData;
 
 #ifdef USE_VBO
 	R_BuildWorldVBO(s_worldData.surfaces, s_worldData.numsurfaces);
 #endif
+
+	tr.mapLoading = qfalse;
+
+	s_worldData.dataSize = (byte *)ri.Hunk_Alloc(0, h_low) - startMarker;
 
 	ri.FS_FreeFile(buffer.v);
 }
