@@ -358,7 +358,7 @@ static void R_AddWorldSurface(msurface_t *surf, int dlightBits) {
 #endif
 	{
 		surf->vcVisible = tr.viewCount;
-		R_AddDrawSurf(surf->data, surf->shader, surf->fogIndex, 0);
+		R_AddDrawSurfCubemap(surf->data, surf->shader, surf->fogIndex, 0, surf->cubemapIndex);
 		return;
 	}
 #endif // USE_PMLIGHT
@@ -370,7 +370,7 @@ static void R_AddWorldSurface(msurface_t *surf, int dlightBits) {
 		dlightBits = (dlightBits != 0);
 	}
 
-	R_AddDrawSurf(surf->data, surf->shader, surf->fogIndex, dlightBits);
+	R_AddDrawSurfCubemap(surf->data, surf->shader, surf->fogIndex, dlightBits, surf->cubemapIndex);
 #endif // USE_LEGACY_DLIGHTS
 }
 

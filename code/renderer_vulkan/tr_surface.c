@@ -58,7 +58,7 @@ void RB_CheckOverflow(int verts, int indexes) {
 		ri.Error(ERR_DROP, "RB_CheckOverflow: indices > MAX (%d > %d)", indexes, SHADER_MAX_INDEXES);
 	}
 
-	RB_BeginSurface(tess.shader, tess.fogNum);
+	RB_BeginSurface(tess.shader, tess.fogNum, tess.cubemapIndex);
 }
 
 /*
@@ -304,7 +304,7 @@ static void RB_SurfaceTriangles(const srfTriangles_t *srf) {
 		// transition to vbo render list
 		if (tess.vboIndex == 0) {
 			RB_EndSurface();
-			RB_BeginSurface(tess.shader, tess.fogNum);
+			RB_BeginSurface(tess.shader, tess.fogNum, tess.cubemapIndex);
 			// set some dummy parameters for RB_EndSurface
 			tess.numIndexes = 1;
 			tess.numVertexes = 0;
@@ -845,7 +845,7 @@ static void RB_SurfaceFace(const srfSurfaceFace_t *surf) {
 		// transition to vbo render list
 		if (tess.vboIndex == 0) {
 			RB_EndSurface();
-			RB_BeginSurface(tess.shader, tess.fogNum);
+			RB_BeginSurface(tess.shader, tess.fogNum, tess.cubemapIndex);
 			// set some dummy parameters for RB_EndSurface
 			tess.numIndexes = 1;
 			tess.numVertexes = 0;
@@ -1049,7 +1049,7 @@ static void RB_SurfaceGrid(srfGridMesh_t *cv) {
 		// transition to vbo render list
 		if (tess.vboIndex == 0) {
 			RB_EndSurface();
-			RB_BeginSurface(tess.shader, tess.fogNum);
+			RB_BeginSurface(tess.shader, tess.fogNum, tess.cubemapIndex);
 			// set some dummy parameters for RB_EndSurface
 			tess.numIndexes = 1;
 			tess.numVertexes = 0;
@@ -1135,7 +1135,7 @@ static void RB_SurfaceGrid(srfGridMesh_t *cv) {
 						ri.Error(ERR_DROP, "Unexpected grid flush during map loading!\n");
 				} else {
 					RB_EndSurface();
-					RB_BeginSurface(tess.shader, tess.fogNum);
+					RB_BeginSurface(tess.shader, tess.fogNum, tess.cubemapIndex);
 				}
 			} else {
 				break;

@@ -3242,7 +3242,7 @@ static int CollapseStagesToLightall(int numStages) {
 	}
 
 	if (!r_normalMapping->integer && !r_specularMapping->integer && !r_deluxeMapping->integer &&
-		!(r_sunShadows->integer && r_sunlightMode->integer)) {
+		!(r_sunShadows->integer && r_sunlightMode->integer) && !r_cubeMapping->integer) {
 		return StripAuxiliaryMaterialStages(numStages);
 	}
 
@@ -3391,8 +3391,14 @@ static int CollapseStagesToLightall(int numStages) {
 		lightallFlags |= LIGHTALL_SHADOWMAP;
 	}
 
-	if (!(lightallFlags &
-		  (LIGHTALL_NORMALMAP | LIGHTALL_PARALLAXMAP | LIGHTALL_SPECULARMAP | LIGHTALL_DELUXEMAP | LIGHTALL_SHADOWMAP))) {
+	if (r_cubeMapping->integer &&
+		(lightallFlags & (LIGHTALL_LIGHTMAP | LIGHTALL_LIGHT_VECTOR | LIGHTALL_LIGHT_VERTEX)) &&
+		!(shader.surfaceFlags & SURF_SKY)) {
+		lightallFlags |= LIGHTALL_CUBEMAP;
+	}
+
+	if (!(lightallFlags & (LIGHTALL_NORMALMAP | LIGHTALL_PARALLAXMAP | LIGHTALL_SPECULARMAP | LIGHTALL_DELUXEMAP |
+						   LIGHTALL_SHADOWMAP | LIGHTALL_CUBEMAP))) {
 		return StripAuxiliaryMaterialStages(numStages);
 	}
 

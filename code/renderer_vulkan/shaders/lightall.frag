@@ -1,6 +1,6 @@
 #version 450
 
-// Must stay byte-for-byte identical to vkUniform_t (256 bytes)
+// Must stay byte-for-byte identical to vkUniform_t (272 bytes)
 layout(set = 0, binding = 0) uniform UBO {
 	vec4 eyePos;
 	vec4 lightPos;
@@ -18,6 +18,7 @@ layout(set = 0, binding = 0) uniform UBO {
 	vec4 sunDir;        // xyz = sun direction (object space), w = sunlightMode
 	vec4 sunColor;      // rgb = sun color, a = sunShadowScale
 	vec4 screenInfo;    // xy = 1/renderWidth, 1/renderHeight, z = sunShadowsActive, w = r_pbr
+	vec4 cubeMapInfo;   // xyz = (cubemapOrigin - viewOrigin)/parallaxRadius, w = 1/parallaxRadius
 };
 
 layout(set = 1, binding = 0) uniform sampler2D diffuseMap;
@@ -27,6 +28,7 @@ layout(set = 1, binding = 3) uniform sampler2D deluxeMap;
 layout(set = 1, binding = 4) uniform sampler2D specularMap;
 layout(set = 1, binding = 5) uniform sampler2D fogMap;
 layout(set = 1, binding = 6) uniform sampler2D shadowMap;
+layout(set = 1, binding = 7) uniform samplerCube cubeMap;
 
 layout(location = 0) in vec4 frag_color;
 layout(location = 1) centroid in vec2 frag_tex_coord0;
@@ -58,6 +60,13 @@ const int FLAG_PARALLAXMAP = 16;
 const int FLAG_DELUXEMAP   = 32;
 const int FLAG_SPECULARMAP = 64;
 const int FLAG_SHADOWMAP   = 128;
+const int FLAG_CUBEMAP     = 256;
+
+vec3 EnvironmentBRDF(float roughness, float NV, vec3 specular) {
+	float v = 1.0 - max(roughness, NV);
+	v *= v * v;
+	return vec3(v) + specular;
+}
 
 vec2 ParallaxRayMarch(vec2 uv, vec3 viewTS, float depthScale, float heightBias) {
 	const int linearSteps = 8;
@@ -206,6 +215,9 @@ void main() {
 	}
 
 	vec3 specContrib = vec3(0.0);
+	float envRoughness = 0.75;
+	vec3 envSpecular = vec3(0.04);
+	float NV = max(dot(worldN, V), 0.05);
 	bool hasDeluxeSpec = ((lightall_flags & FLAG_DELUXEMAP) != 0 && directedLight.w > 0.0);
 	if (((lightall_flags & FLAG_SPECULARMAP) != 0 || hasDeluxeSpec) &&
 		((lightall_flags & (FLAG_DELUXEMAP | FLAG_LIGHTVECTOR | FLAG_LIGHTVERTEX)) != 0)) {
@@ -225,7 +237,6 @@ void main() {
 
 		vec3 H = length(L + V) > 1e-5 ? normalize(L + V) : worldN;
 		float NH = max(dot(worldN, H), 0.0);
-		float NV = max(dot(worldN, V), 0.05);
 		float LH = max(dot(L, H), 0.0);
 
 		float denom = NH * NH * (a2 - 1.0) + 1.0;
@@ -236,6 +247,8 @@ void main() {
 		float G = 1.0 / ((NL * (1.0 - k) + k) * (NV * (1.0 - k) + k) + 1e-4);
 
 		specContrib = min(F * (D * G * 0.25), vec3(4.0)) * NL * directed * pShadow;
+		envRoughness = roughness;
+		envSpecular = specSample.rgb;
 	}
 
 	vec4 base;
@@ -245,6 +258,14 @@ void main() {
 		base = vec4(diffuse.rgb * ambient * ndv, diffuse.a * frag_color.a);
 	} else {
 		base = vec4(diffuse.rgb * (ambient + directed * NL * pShadow) + specContrib, diffuse.a * frag_color.a);
+	}
+
+	if ((lightall_flags & FLAG_CUBEMAP) != 0 && cubeMapInfo.w > 0.0) {
+		vec3 R = reflect(-V, worldN);
+		vec3 parallax = cubeMapInfo.xyz + cubeMapInfo.w * (-V);
+		vec3 envColor = textureLod(cubeMap, R + parallax * 0.1, envRoughness * 6.0).rgb;
+		vec3 envBrdf = EnvironmentBRDF(envRoughness, NV, envSpecular);
+		base.rgb += envColor * envBrdf * 0.35;
 	}
 
 	// Keep shadowMap referenced so layout binding remains active across Phase 2/3 transitions

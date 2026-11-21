@@ -199,7 +199,7 @@ because a surface may be forced to perform a RB_End due
 to overflow.
 ==============
 */
-void RB_BeginSurface(shader_t *shader, int fogNum) {
+void RB_BeginSurface(shader_t *shader, int fogNum, int cubemapIndex) {
 
 	shader_t *state;
 
@@ -239,6 +239,7 @@ void RB_BeginSurface(shader_t *shader, int fogNum) {
 	tess.numVertexes = 0;
 	tess.shader = state;
 	tess.fogNum = fogNum;
+	tess.cubemapIndex = cubemapIndex;
 
 #ifdef USE_LEGACY_DLIGHTS
 	tess.dlightBits = 0; // will be OR'd in by surface functions
@@ -824,20 +825,38 @@ static void RB_IterateStagesGeneric(const shaderCommands_t *input, qboolean fogC
 			uniform.screenInfo[0] = 1.0f / (float)MAX(vk.renderWidth, 1U);
 			uniform.screenInfo[1] = 1.0f / (float)MAX(vk.renderHeight, 1U);
 			uniform.screenInfo[2] = backEnd.sunShadowsActive ? 1.0f : 0.0f;
-			uniform.screenInfo[3] = 0.0f;
+			uniform.screenInfo[3] = backEnd.ssaoActive ? 1.0f : 0.0f;
 
-			VK_PushUniform(&uniform);
-			pushUniform = qfalse;
+			{
+				const image_t *cubemapImg = tr.defaultCubemapImage;
+				Vector4Set(uniform.cubeMapInfo, 0.0f, 0.0f, 0.0f, 0.0f);
 
-			if (backEnd.viewParms.portalView == PV_MIRROR) {
-				pipeline = pStage->vk_mirror_pipeline[fog_stage];
-			} else {
-				pipeline = pStage->vk_pipeline[fog_stage];
+				if ((pStage->lightallFlags & LIGHTALL_CUBEMAP) && r_cubeMapping->integer && !backEnd.viewParms.isCubemap &&
+					tess.cubemapIndex > 0 && tess.cubemapIndex <= tr.numCubemaps) {
+					const cubemap_t *cm = &tr.cubemaps[tess.cubemapIndex - 1];
+					if (cm->image) {
+						float invR = 1.0f / MAX(cm->parallaxRadius, 1.0f);
+						cubemapImg = cm->image;
+						VectorSubtract(cm->origin, backEnd.viewParms.or.origin, uniform.cubeMapInfo);
+						VectorScale(uniform.cubeMapInfo, invR, uniform.cubeMapInfo);
+						uniform.cubeMapInfo[3] = invR;
+					}
+				}
+
+				VK_PushUniform(&uniform);
+				pushUniform = qfalse;
+
+				if (backEnd.viewParms.portalView == PV_MIRROR) {
+					pipeline = pStage->vk_mirror_pipeline[fog_stage];
+				} else {
+					pipeline = pStage->vk_pipeline[fog_stage];
+				}
+
+				matSet = vk_get_material_descriptor(diffuseImg, lightmapImg, pStage->normalMap, pStage->deluxeMap,
+													pStage->specularMap, tr.fogImage,
+													backEnd.sunShadowsActive ? tr.screenShadowImage : tr.whiteImage,
+													cubemapImg);
 			}
-
-			matSet = vk_get_material_descriptor(diffuseImg, lightmapImg, pStage->normalMap, pStage->deluxeMap,
-												pStage->specularMap, tr.fogImage,
-												backEnd.sunShadowsActive ? tr.screenShadowImage : tr.whiteImage);
 
 			vk_bind_pipeline(pipeline);
 			vk_bind_material_descriptor(matSet);
@@ -1068,7 +1087,7 @@ void VK_LightingPass(void) {
 
 		pipeline = vk_find_pipeline_ext(0, &def, qtrue);
 		matSet = vk_get_material_descriptor(diffuseImg, tr.whiteImage, pStage->normalMap, tr.flatNormalImage,
-											pStage->specularMap, tr.fogImage, tr.whiteImage);
+											pStage->specularMap, tr.fogImage, tr.whiteImage, NULL);
 
 		vk_bind_pipeline(pipeline);
 		vk_bind_material_descriptor(matSet);

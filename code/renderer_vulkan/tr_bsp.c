@@ -2523,6 +2523,14 @@ static void R_LoadEntities(const lump_t *l) {
 			}
 			continue;
 		}
+		if (!Q_stricmp(keyname, "autoExposureMinMax")) {
+			sscanf(value, "%f %f", &tr.autoExposureMinMax[0], &tr.autoExposureMinMax[1]);
+			continue;
+		}
+		if (!Q_stricmp(keyname, "toneMinAvgMaxLevel")) {
+			sscanf(value, "%f %f %f", &tr.toneMinAvgMaxLevel[0], &tr.toneMinAvgMaxLevel[1], &tr.toneMinAvgMaxLevel[2]);
+			continue;
+		}
 	}
 }
 
@@ -2576,6 +2584,292 @@ static void R_LoadWorldSun(void) {
 	R_SetMapSunDirection(sun);
 }
 
+#ifndef MAX_SPAWN_VARS
+#define MAX_SPAWN_VARS 64
+#endif
+
+static qboolean R_ParseSpawnVars(char *spawnVarChars, int maxSpawnVarChars, int *numSpawnVars,
+								   const char *spawnVars[MAX_SPAWN_VARS][2]) {
+	char keyname[MAX_TOKEN_CHARS];
+	char com_token[MAX_TOKEN_CHARS];
+	int numSpawnVarChars = 0;
+
+	*numSpawnVars = 0;
+
+	if (!RE_GetEntityToken(com_token, sizeof(com_token))) {
+		return qfalse;
+	}
+	if (com_token[0] != '{') {
+		return qfalse;
+	}
+
+	while (1) {
+		int keyLength, tokenLength;
+
+		if (!RE_GetEntityToken(keyname, sizeof(keyname))) {
+			return qfalse;
+		}
+		if (keyname[0] == '}') {
+			break;
+		}
+		if (!RE_GetEntityToken(com_token, sizeof(com_token))) {
+			return qfalse;
+		}
+		if (com_token[0] == '}' || *numSpawnVars == MAX_SPAWN_VARS) {
+			return qfalse;
+		}
+
+		keyLength = (int)strlen(keyname) + 1;
+		tokenLength = (int)strlen(com_token) + 1;
+		if (numSpawnVarChars + keyLength + tokenLength > maxSpawnVarChars) {
+			return qfalse;
+		}
+
+		strcpy(spawnVarChars + numSpawnVarChars, keyname);
+		spawnVars[*numSpawnVars][0] = spawnVarChars + numSpawnVarChars;
+		numSpawnVarChars += keyLength;
+
+		strcpy(spawnVarChars + numSpawnVarChars, com_token);
+		spawnVars[*numSpawnVars][1] = spawnVarChars + numSpawnVarChars;
+		numSpawnVarChars += tokenLength;
+
+		(*numSpawnVars)++;
+	}
+
+	return qtrue;
+}
+
+int R_CubemapForPoint(const vec3_t point) {
+	int cubemapIndex = -1;
+
+	if (r_cubeMapping->integer && tr.numCubemaps) {
+		int i;
+		vec_t shortest = 65536.0f * 65536.0f;
+
+		for (i = 0; i < tr.numCubemaps; i++) {
+			vec3_t diff;
+			vec_t length;
+
+			VectorSubtract(point, tr.cubemaps[i].origin, diff);
+			length = DotProduct(diff, diff);
+
+			if (shortest > length) {
+				shortest = length;
+				cubemapIndex = i;
+			}
+		}
+	}
+
+	return cubemapIndex + 1;
+}
+
+static void R_LoadCubemapEntities(const char *cubemapEntityName) {
+	char spawnVarChars[2048];
+	int numSpawnVars;
+	const char *spawnVars[MAX_SPAWN_VARS][2];
+	int numCubemaps = 0;
+
+	if (!s_worldData.entityString) {
+		return;
+	}
+
+	s_worldData.entityParsePoint = s_worldData.entityString;
+	while (R_ParseSpawnVars(spawnVarChars, sizeof(spawnVarChars), &numSpawnVars, spawnVars)) {
+		int i;
+		for (i = 0; i < numSpawnVars; i++) {
+			if (!Q_stricmp(spawnVars[i][0], "classname") && !Q_stricmp(spawnVars[i][1], cubemapEntityName)) {
+				numCubemaps++;
+			}
+		}
+	}
+
+	if (!numCubemaps) {
+		s_worldData.entityParsePoint = s_worldData.entityString;
+		return;
+	}
+
+	tr.numCubemaps = numCubemaps;
+	tr.cubemaps = ri.Hunk_Alloc(tr.numCubemaps * sizeof(*tr.cubemaps), h_low);
+	Com_Memset(tr.cubemaps, 0, tr.numCubemaps * sizeof(*tr.cubemaps));
+
+	s_worldData.entityParsePoint = s_worldData.entityString;
+	numCubemaps = 0;
+	while (R_ParseSpawnVars(spawnVarChars, sizeof(spawnVarChars), &numSpawnVars, spawnVars)) {
+		int i;
+		char name[MAX_QPATH];
+		qboolean isCubemap = qfalse;
+		qboolean originSet = qfalse;
+		vec3_t origin;
+		float parallaxRadius = 1000.0f;
+
+		name[0] = '\0';
+		VectorClear(origin);
+		for (i = 0; i < numSpawnVars; i++) {
+			if (!Q_stricmp(spawnVars[i][0], "classname") && !Q_stricmp(spawnVars[i][1], cubemapEntityName)) {
+				isCubemap = qtrue;
+			} else if (!Q_stricmp(spawnVars[i][0], "name")) {
+				Q_strncpyz(name, spawnVars[i][1], sizeof(name));
+			} else if (!Q_stricmp(spawnVars[i][0], "origin")) {
+				sscanf(spawnVars[i][1], "%f %f %f", &origin[0], &origin[1], &origin[2]);
+				originSet = qtrue;
+			} else if (!Q_stricmp(spawnVars[i][0], "radius")) {
+				sscanf(spawnVars[i][1], "%f", &parallaxRadius);
+			}
+		}
+
+		if (isCubemap && originSet && numCubemaps < tr.numCubemaps) {
+			cubemap_t *cubemap = &tr.cubemaps[numCubemaps];
+			Q_strncpyz(cubemap->name, name, sizeof(cubemap->name));
+			VectorCopy(origin, cubemap->origin);
+			cubemap->parallaxRadius = parallaxRadius;
+			numCubemaps++;
+		}
+	}
+
+	s_worldData.entityParsePoint = s_worldData.entityString;
+}
+
+static void R_AssignCubemapsToWorldSurfaces(void) {
+	world_t *w = &s_worldData;
+	int i;
+
+	for (i = 0; i < w->numsurfaces; i++) {
+		msurface_t *surf = &w->surfaces[i];
+		vec3_t surfOrigin;
+
+		if (!surf->data) {
+			continue;
+		}
+
+		if (*surf->data == SF_FACE) {
+			const srfSurfaceFace_t *face = (const srfSurfaceFace_t *)surf->data;
+			int p;
+			if (face->numPoints <= 0) {
+				continue;
+			}
+			VectorClear(surfOrigin);
+			for (p = 0; p < face->numPoints; p++) {
+				VectorAdd(surfOrigin, face->points[p], surfOrigin);
+			}
+			VectorScale(surfOrigin, 1.0f / (float)face->numPoints, surfOrigin);
+		} else if (*surf->data == SF_GRID) {
+			const srfGridMesh_t *grid = (const srfGridMesh_t *)surf->data;
+			VectorAdd(grid->meshBounds[0], grid->meshBounds[1], surfOrigin);
+			VectorScale(surfOrigin, 0.5f, surfOrigin);
+		} else if (*surf->data == SF_TRIANGLES) {
+			const srfTriangles_t *tris = (const srfTriangles_t *)surf->data;
+			VectorAdd(tris->bounds[0], tris->bounds[1], surfOrigin);
+			VectorScale(surfOrigin, 0.5f, surfOrigin);
+		} else {
+			continue;
+		}
+
+		surf->cubemapIndex = R_CubemapForPoint(surfOrigin);
+	}
+}
+
+static void R_LoadAndRenderCubemaps(void) {
+	int i, j;
+	int size;
+	int mipLevels;
+	const imgFlags_t flags = IMGFLAG_CLAMPTOEDGE | IMGFLAG_MIPMAP | IMGFLAG_NOLIGHTSCALE | IMGFLAG_CUBEMAP;
+
+	if (!vk.fboActive || vk.color_image == VK_NULL_HANDLE || !tr.numCubemaps) {
+		return;
+	}
+
+	size = MAX(r_cubemapSize->integer, 16);
+	size = MIN(size, (int)MIN(glConfig.vidWidth, glConfig.vidHeight));
+	if (vk.renderWidth > 0 && vk.renderHeight > 0) {
+		size = MIN(size, (int)MIN(vk.renderWidth, vk.renderHeight));
+	}
+	if (size < 16) {
+		return;
+	}
+
+	mipLevels = 1;
+	while ((size >> mipLevels) > 0) {
+		mipLevels++;
+	}
+
+	for (i = 0; i < tr.numCubemaps; i++) {
+		cubemap_t *cubemap = &tr.cubemaps[i];
+		char filename[MAX_QPATH];
+		byte *pic = NULL;
+		int w = 0, h = 0, numMips = 0, ddsSize = 0;
+		VkFormat ddsFormat = VK_FORMAT_UNDEFINED;
+
+		Com_sprintf(filename, sizeof(filename), "cubemaps/%s/%03d.dds", tr.world->baseName, i);
+		R_LoadDDS(filename, &pic, &w, &h, &ddsFormat, &numMips, &ddsSize);
+		if (pic != NULL && ddsFormat == VK_FORMAT_R8G8B8A8_UNORM && w == h && w > 0 && ddsSize >= w * h * 4 * 6) {
+			int faceBytes = w * h * 4;
+			int fileMips = 1;
+			while ((w >> fileMips) > 0) {
+				fileMips++;
+			}
+			cubemap->image = R_CreateCubemapImage(filename, w, flags);
+			for (j = 0; j < 6; j++) {
+				vk_upload_cubemap_face(cubemap->image, j, 0, w, h, pic + j * faceBytes, faceBytes);
+			}
+			vk_generate_cubemap_mips(cubemap->image, w, fileMips);
+			ri.Free(pic);
+			continue;
+		}
+		if (pic != NULL) {
+			ri.Free(pic);
+		}
+
+		cubemap->image = R_CreateCubemapImage(va("*cubeMap%d", i), size, flags);
+		for (j = 0; j < 6; j++) {
+			RE_BeginFrame(STEREO_CENTER);
+			RE_ClearScene();
+			R_RenderCubemapSide(i, j, qfalse);
+			RE_EndFrame(NULL, NULL);
+			vk_capture_cubemap_face(cubemap->image, j, size);
+		}
+		vk_generate_cubemap_mips(cubemap->image, size, mipLevels);
+	}
+}
+
+void R_ExportCubemaps_f(void) {
+	int i, j;
+
+	if (!vk.fboActive || !tr.world || tr.numCubemaps == 0) {
+		ri.Printf(PRINT_ALL, "Nothing to export!\n");
+		return;
+	}
+
+	for (i = 0; i < tr.numCubemaps; i++) {
+		const cubemap_t *cubemap = &tr.cubemaps[i];
+		char filename[MAX_QPATH];
+		byte *cubemapPixels;
+		int size, sideSize;
+
+		if (!cubemap->image || cubemap->image->width <= 0) {
+			continue;
+		}
+
+		size = cubemap->image->width;
+		sideSize = size * size * 4;
+		cubemapPixels = ri.Malloc(sideSize * 6);
+
+		for (j = 0; j < 6; j++) {
+			vk_readback_cubemap_face(cubemap->image, j, size, cubemapPixels + j * sideSize);
+		}
+
+		if (cubemap->name[0]) {
+			COM_StripExtension(cubemap->name, filename, sizeof(filename));
+			Q_strcat(filename, sizeof(filename), ".dds");
+		} else {
+			Com_sprintf(filename, sizeof(filename), "cubemaps/%s/%03d.dds", tr.world->baseName, i);
+		}
+
+		R_SaveDDS(filename, cubemapPixels, size, size, 6);
+		ri.Free(cubemapPixels);
+		ri.Printf(PRINT_ALL, "Saved cubemap %d as %s\n", i, filename);
+	}
+}
+
 /*
 =================
 RE_LoadWorldMap
@@ -2618,15 +2912,17 @@ void RE_LoadWorldMap(const char *name) {
 	tr.mapLoading = qtrue;
 
 	// Reset per-map tonemap defaults so sky/map q3gl2_tonemap overrides cleanly apply
-	tr.toneMinAvgMaxLevel[0] = 0.25f;
-	tr.toneMinAvgMaxLevel[1] = 0.5f;
-	tr.toneMinAvgMaxLevel[2] = 1.0f;
+	tr.toneMinAvgMaxLevel[0] = -8.0f;
+	tr.toneMinAvgMaxLevel[1] = -2.0f;
+	tr.toneMinAvgMaxLevel[2] = 0.0f;
 	tr.autoExposureMinMax[0] = -2.0f;
 	tr.autoExposureMinMax[1] = 2.0f;
 
 	// clear tr.world so if the level fails to load, the next
 	// try will not look at the partially loaded version
 	tr.world = NULL;
+	tr.cubemaps = NULL;
+	tr.numCubemaps = 0;
 
 	Com_Memset(&s_worldData, 0, sizeof(s_worldData));
 	Q_strncpyz(s_worldData.name, name, sizeof(s_worldData.name));
@@ -2682,6 +2978,17 @@ void RE_LoadWorldMap(const char *name) {
 #endif
 
 	tr.mapLoading = qfalse;
+
+	if (r_cubeMapping->integer) {
+		R_LoadCubemapEntities("misc_cubemap");
+		if (!tr.numCubemaps) {
+			R_LoadCubemapEntities("info_player_deathmatch");
+		}
+		if (tr.numCubemaps) {
+			R_AssignCubemapsToWorldSurfaces();
+			R_LoadAndRenderCubemaps();
+		}
+	}
 
 	s_worldData.dataSize = (byte *)ri.Hunk_Alloc(0, h_low) - startMarker;
 

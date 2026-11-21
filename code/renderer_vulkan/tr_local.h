@@ -674,6 +674,7 @@ typedef struct {
 	float zFar;
 	stereoFrame_t stereoFrame;
 	qboolean isShadowMap;
+	qboolean isCubemap;
 #ifdef USE_PMLIGHT
 	// each view will have its own dlight set
 	unsigned int num_dlights;
@@ -710,6 +711,7 @@ typedef enum {
 typedef struct drawSurf_s {
 	unsigned int sort;		// bit combination for fast compares
 	surfaceType_t *surface; // any of surface*_t
+	int cubemapIndex;
 } drawSurf_t;
 
 #ifdef USE_PMLIGHT
@@ -894,6 +896,13 @@ BRUSH MODELS
 #define SIDE_BACK 1
 #define SIDE_ON 2
 
+typedef struct {
+	char name[MAX_QPATH];
+	vec3_t origin;
+	float parallaxRadius;
+	image_t *image;
+} cubemap_t;
+
 typedef struct msurface_s {
 	int viewCount; // if == tr.viewCount, already added
 	struct shader_s *shader;
@@ -903,6 +912,7 @@ typedef struct msurface_s {
 					// the drawsurf list
 	int lightCount; // if == tr.lightCount, already added to the litsurf list for the current light
 #endif				// USE_PMLIGHT
+	int cubemapIndex;
 	surfaceType_t *data; // any of srf*_t
 } msurface_t;
 
@@ -1164,7 +1174,10 @@ typedef struct {
 
 	qboolean screenMapDone;
 	qboolean doneBloom;
+	qboolean donePostProcess;
 	qboolean sunShadowsActive;
+	qboolean ssaoActive;
+	qboolean depthPrepassRan;
 
 } backEndState_t;
 
@@ -1295,6 +1308,10 @@ typedef struct {
 	int lastRenderCommand;
 	int numFogs; // read before parsing shaders
 
+	cubemap_t *cubemaps;
+	int numCubemaps;
+	image_t *defaultCubemapImage;
+
 	qboolean vertexLightingAllowed;
 } trGlobals_t;
 
@@ -1398,6 +1415,22 @@ extern cvar_t *r_forceSunLightScale;
 extern cvar_t *r_forceSunAmbientScale;
 extern cvar_t *r_pshadowDist;
 
+extern cvar_t *r_postProcess;
+extern cvar_t *r_toneMap;
+extern cvar_t *r_forceToneMap;
+extern cvar_t *r_forceToneMapMin;
+extern cvar_t *r_forceToneMapAvg;
+extern cvar_t *r_forceToneMapMax;
+extern cvar_t *r_autoExposure;
+extern cvar_t *r_forceAutoExposure;
+extern cvar_t *r_forceAutoExposureMin;
+extern cvar_t *r_forceAutoExposureMax;
+extern cvar_t *r_cameraExposure;
+extern cvar_t *r_ssao;
+extern cvar_t *r_drawSunRays;
+extern cvar_t *r_cubeMapping;
+extern cvar_t *r_cubemapSize;
+
 extern cvar_t *r_dlightBacks; // dlight non-facing surfaces for continuity
 
 extern cvar_t *r_norefresh;		 // bypasses the ref rendering
@@ -1485,6 +1518,7 @@ void R_AddPolygonSurfaces(void);
 void R_DecomposeSort(unsigned sort, int *entityNum, shader_t **shader, int *fogNum, int *dlightMap);
 
 void R_AddDrawSurf(surfaceType_t *surface, shader_t *shader, int fogIndex, int dlightMap);
+void R_AddDrawSurfCubemap(surfaceType_t *surface, shader_t *shader, int fogIndex, int dlightMap, int cubemapIndex);
 #ifdef USE_PMLIGHT
 void R_DecomposeLitSort(unsigned sort, int *entityNum, shader_t **shader, int *fogNum);
 void R_AddLitSurf(surfaceType_t *surface, shader_t *shader, int fogIndex);
@@ -1684,12 +1718,13 @@ typedef struct shaderCommands_s {
 
 	int numPasses;
 	shaderStage_t **xstages;
+	int cubemapIndex;
 
 } shaderCommands_t;
 
 extern shaderCommands_t tess;
 
-void RB_BeginSurface(shader_t *shader, int fogNum);
+void RB_BeginSurface(shader_t *shader, int fogNum, int cubemapIndex);
 void RB_EndSurface(void);
 void RB_CheckOverflow(int verts, int indexes);
 #define RB_CHECKOVERFLOW(v, i) RB_CheckOverflow(v, i)
@@ -2057,5 +2092,9 @@ void R_RenderSunShadowMaps(const refdef_t *fd);
 void R_CollectPshadows(const refdef_t *fd);
 void RB_SetStageIteratorOverride(void (*fn)(void));
 image_t *R_GetAnimatedImage(const textureBundle_t *bundle);
+int R_CubemapForPoint(const vec3_t point);
+void R_ExportCubemaps_f(void);
+void R_RenderCubemapSide(int cubemapIndex, int cubemapSide, qboolean subscene);
+image_t *R_CreateCubemapImage(const char *name, int size, imgFlags_t flags);
 
 #endif // TR_LOCAL_H

@@ -1566,6 +1566,51 @@ image_t *R_CreateImage2(const char *name, const char *name2, const byte *pic, in
 	return image;
 }
 
+image_t *R_CreateCubemapImage(const char *name, int size, imgFlags_t flags) {
+	image_t *image;
+	long hash;
+	int namelen;
+	int mipLevels = 1;
+
+	namelen = (int)strlen(name) + 1;
+	if (namelen > MAX_QPATH) {
+		ri.Error(ERR_DROP, "R_CreateCubemapImage: \"%s\" is too long", name);
+	}
+	if (tr.numImages == MAX_DRAWIMAGES) {
+		ri.Error(ERR_DROP, "R_CreateCubemapImage: MAX_DRAWIMAGES hit");
+	}
+
+	image = ri.Hunk_Alloc(sizeof(*image) + namelen, h_low);
+	image->imgName = (char *)(image + 1);
+	strcpy(image->imgName, name);
+	image->imgName2 = image->imgName;
+
+	hash = generateHashValue(name);
+	image->next = hashTable[hash];
+	hashTable[hash] = image;
+
+	tr.images[tr.numImages++] = image;
+
+	image->flags = flags | IMGFLAG_CUBEMAP;
+	image->width = size;
+	image->height = size;
+	image->uploadWidth = size;
+	image->uploadHeight = size;
+	image->wrapClampMode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+	image->handle = VK_NULL_HANDLE;
+	image->view = VK_NULL_HANDLE;
+	image->descriptor = VK_NULL_HANDLE;
+
+	if (flags & IMGFLAG_MIPMAP) {
+		while ((size >> mipLevels) > 0) {
+			mipLevels++;
+		}
+	}
+
+	vk_create_cubemap_image(image, size, mipLevels);
+	return image;
+}
+
 //===================================================================
 
 typedef struct {
@@ -2206,6 +2251,15 @@ static void R_CreateBuiltinImages(void) {
 	}
 	tr.flatNormalImage = R_CreateImage2("*flatNormal", NULL, (byte *)data, 8, 8, IMGFLAG_NOLIGHTSCALE | IMGFLAG_NORMALMAP);
 
+	{
+		static const byte blackPixel[4] = {0, 0, 0, 255};
+		int face;
+		tr.defaultCubemapImage = R_CreateCubemapImage("*defaultCubemap", 1, IMGFLAG_CLAMPTOEDGE | IMGFLAG_NOLIGHTSCALE);
+		for (face = 0; face < 6; face++) {
+			vk_upload_cubemap_face(tr.defaultCubemapImage, face, 0, 1, 1, blackPixel, 4);
+		}
+	}
+
 	// for ( x = 0; x < ARRAY_LEN( tr.scratchImage ); x++ ) {
 	//  scratchimage is usually used for cinematic drawing
 	// tr.scratchImage[x] = R_CreateImage( "*scratch", (byte*)data, DEFAULT_SIZE, DEFAULT_SIZE,
@@ -2332,6 +2386,9 @@ void R_DeleteTextures(void) {
 
 	Com_Memset(tr.images, 0, sizeof(tr.images));
 	Com_Memset(tr.scratchImage, 0, sizeof(tr.scratchImage));
+	tr.defaultCubemapImage = NULL;
+	tr.cubemaps = NULL;
+	tr.numCubemaps = 0;
 	tr.numImages = 0;
 
 	Com_Memset(glState.currenttextures, 0, sizeof(glState.currenttextures));

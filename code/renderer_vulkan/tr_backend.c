@@ -106,7 +106,7 @@ static void RB_Hyperspace(void) {
 	if (tess.shader != tr.whiteShader) {
 		RB_EndSurface();
 		RB_SetGL2D();
-		RB_BeginSurface(tr.whiteShader, 0);
+		RB_BeginSurface(tr.whiteShader, 0, 0);
 	}
 
 #ifdef USE_VBO
@@ -203,6 +203,7 @@ static void RB_RenderDrawSurfList(drawSurf_t *drawSurfs, int numDrawSurfs) {
 	int i;
 	drawSurf_t *drawSurf;
 	unsigned int oldSort;
+	int oldCubemapIndex;
 #ifdef USE_PMLIGHT
 	float oldShaderSort;
 #endif
@@ -216,6 +217,7 @@ static void RB_RenderDrawSurfList(drawSurf_t *drawSurfs, int numDrawSurfs) {
 	backEnd.currentEntity = &tr.worldEntity;
 	oldShader = NULL;
 	oldSort = UINT_MAX;
+	oldCubemapIndex = -1;
 #ifdef USE_PMLIGHT
 	oldShaderSort = -1;
 #endif
@@ -224,7 +226,7 @@ static void RB_RenderDrawSurfList(drawSurf_t *drawSurfs, int numDrawSurfs) {
 	backEnd.pc.c_surfaces += numDrawSurfs;
 
 	for (i = 0, drawSurf = drawSurfs; i < numDrawSurfs; i++, drawSurf++) {
-		if (drawSurf->sort == oldSort) {
+		if (drawSurf->sort == oldSort && drawSurf->cubemapIndex == oldCubemapIndex) {
 			// fast path, same as previous sort
 			rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
 			continue;
@@ -239,7 +241,8 @@ static void RB_RenderDrawSurfList(drawSurf_t *drawSurfs, int numDrawSurfs) {
 		// change the tess parameters if needed
 		// a "entityMergable" shader is a shader that can have surfaces from separate
 		// entities merged into a single batch, like smoke and blood puff sprites
-		if (((oldSort ^ drawSurf->sort) & ~QSORT_REFENTITYNUM_MASK) || !shader->entityMergable) {
+		if (((oldSort ^ drawSurf->sort) & ~QSORT_REFENTITYNUM_MASK) || drawSurf->cubemapIndex != oldCubemapIndex ||
+			!shader->entityMergable) {
 			// if ( oldShader != NULL ) {
 			RB_EndSurface();
 			//}
@@ -252,11 +255,12 @@ static void RB_RenderDrawSurfList(drawSurf_t *drawSurfs, int numDrawSurfs) {
 			}
 			oldShaderSort = shader->sort;
 #endif
-			RB_BeginSurface(shader, fogNum);
+			RB_BeginSurface(shader, fogNum, drawSurf->cubemapIndex);
 			oldShader = shader;
 		}
 
 		oldSort = drawSurf->sort;
+		oldCubemapIndex = drawSurf->cubemapIndex;
 
 		//
 		// change the modelview matrix if needed
@@ -365,6 +369,7 @@ static void RB_RenderLitSurfList(dlight_t *dl) {
 	qboolean depthRange, isCrosshair;
 	const litSurf_t *litSurf;
 	unsigned int oldSort;
+	int oldCubemapIndex;
 	double originalTime; // -EC-
 
 	// save original time for entity shader offsets
@@ -375,6 +380,7 @@ static void RB_RenderLitSurfList(dlight_t *dl) {
 	backEnd.currentEntity = &tr.worldEntity;
 	oldShader = NULL;
 	oldSort = UINT_MAX;
+	oldCubemapIndex = -1;
 	depthRange = qfalse;
 
 	tess.dlightUpdateParams = qtrue;
@@ -406,7 +412,7 @@ static void RB_RenderLitSurfList(dlight_t *dl) {
 			if (oldShader != NULL) {
 				RB_EndSurface();
 			}
-			RB_BeginSurface(shader, fogNum);
+			RB_BeginSurface(shader, fogNum, 0);
 			oldShader = shader;
 		}
 
@@ -608,7 +614,7 @@ static const void *RB_StretchPic(const void *data) {
 		RB_EndSurface();
 		backEnd.currentEntity = &backEnd.entity2D;
 		RB_SetGL2D(); // set correct shader time before RB_BeginSurface() on 3D->2D transition
-		RB_BeginSurface(shader, 0);
+		RB_BeginSurface(shader, 0, 0);
 	}
 
 #ifdef USE_VBO
@@ -616,6 +622,8 @@ static const void *RB_StretchPic(const void *data) {
 #endif
 
 	RB_SetGL2D();
+
+	vk_post_process();
 
 	if (r_bloom->integer) {
 		vk_bloom();
@@ -946,7 +954,7 @@ static void RB_RenderDepthSurfList(drawSurf_t *drawSurfs, int numDrawSurfs, qboo
 
 		if (((oldSort ^ drawSurf->sort) & ~QSORT_REFENTITYNUM_MASK) || !shader->entityMergable) {
 			RB_EndSurface();
-			RB_BeginSurface(shader, fogNum);
+			RB_BeginSurface(shader, fogNum, 0);
 			oldShader = shader;
 		}
 
@@ -1085,7 +1093,7 @@ static void RB_RenderPshadowProjections(drawSurf_t *drawSurfs, int numDrawSurfs)
 
 			if ((oldSort ^ drawSurf->sort) & ~QSORT_REFENTITYNUM_MASK) {
 				RB_EndSurface();
-				RB_BeginSurface(shader, fogNum);
+				RB_BeginSurface(shader, fogNum, 0);
 				oldShader = shader;
 			}
 			oldSort = drawSurf->sort;
@@ -1119,20 +1127,24 @@ static const void *RB_DrawSurfs(const void *data) {
 	backEnd.refdef = cmd->refdef;
 	backEnd.viewParms = cmd->viewParms;
 	backEnd.sunShadowsActive = qfalse;
+	backEnd.ssaoActive = qfalse;
+	backEnd.depthPrepassRan = qfalse;
 
 #ifdef USE_VBO
 	VBO_UnBind();
 #endif
 
-	useDepthPrepass = (vk.fboActive && vk.renderPassIndex != RENDER_PASS_SCREENMAP &&
+	useDepthPrepass = (vk.fboActive && vk.renderPassIndex != RENDER_PASS_SCREENMAP && !cmd->viewParms.isCubemap &&
 					   !(cmd->refdef.rdflags & RDF_NOWORLDMODEL) && cmd->numDrawSurfs > 0 &&
-					   (r_depthPrepass->integer || cmd->refdef.sunShadowsActive || cmd->refdef.numPshadows > 0))
+					   (r_depthPrepass->integer || cmd->refdef.sunShadowsActive || cmd->refdef.numPshadows > 0 ||
+						r_ssao->integer))
 						  ? qtrue
 						  : qfalse;
 
 	if (useDepthPrepass) {
 		viewParms_t savedViewParms = backEnd.viewParms;
 
+		backEnd.depthPrepassRan = qtrue;
 		vk_end_render_pass();
 
 		// 1. Depth prepass for scene depth buffer
@@ -1140,12 +1152,20 @@ static const void *RB_DrawSurfs(const void *data) {
 		RB_RenderDepthSurfList(cmd->drawSurfs, cmd->numDrawSurfs, qfalse, qfalse, -1);
 		vk_end_render_pass();
 
+		if (cmd->refdef.sunShadowsActive || r_ssao->integer) {
+			vk_run_depth_resolve();
+		}
+
+		// 1b. Screen-space ambient occlusion
+		if (r_ssao->integer) {
+			vk_run_ssao(r_znear->value, backEnd.viewParms.zFar, backEnd.viewParms.fovX, backEnd.viewParms.fovY);
+			backEnd.ssaoActive = qtrue;
+		}
+
 		// 2. Cascaded sun shadow maps + screen-space shadowmask (+ optional depth-aware blur)
 		if (cmd->refdef.sunShadowsActive) {
 			float proj[16], viewProj[16], invViewProj[16];
 			int c;
-
-			vk_run_depth_resolve();
 
 			for (c = 0; c < MAX_SHADOW_CASCADES; c++) {
 				backEnd.viewParms = savedViewParms;
@@ -1490,6 +1510,9 @@ static const void *RB_SwapBuffers(const void *data) {
 	backEnd.doneSurfaces = qfalse;
 	backEnd.drawConsole = qfalse;
 	backEnd.doneBloom = qfalse;
+	backEnd.donePostProcess = qfalse;
+	backEnd.ssaoActive = qfalse;
+	backEnd.depthPrepassRan = qfalse;
 
 	return (const void *)(cmd + 1);
 }

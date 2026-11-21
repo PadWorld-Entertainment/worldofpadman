@@ -898,7 +898,7 @@ static qboolean SurfIsOffscreen(const drawSurf_t *drawSurf, qboolean *isMirror) 
 	R_RotateForViewer();
 
 	R_DecomposeSort(drawSurf->sort, &entityNum, &shader, &fogNum, &dlighted);
-	RB_BeginSurface(shader, fogNum);
+	RB_BeginSurface(shader, fogNum, 0);
 #ifdef USE_VBO
 	tess.allowVBO = qfalse;
 #endif
@@ -1359,10 +1359,10 @@ void R_DecomposeLitSort(unsigned sort, int *entityNum, shader_t **shader, int *f
 
 /*
 =================
-R_AddDrawSurf
+R_AddDrawSurfCubemap
 =================
 */
-void R_AddDrawSurf(surfaceType_t *surface, shader_t *shader, int fogIndex, int dlightMap) {
+void R_AddDrawSurfCubemap(surfaceType_t *surface, shader_t *shader, int fogIndex, int dlightMap, int cubemapIndex) {
 	int index;
 
 	if (tr.viewParms.isShadowMap) {
@@ -1388,7 +1388,23 @@ void R_AddDrawSurf(surfaceType_t *surface, shader_t *shader, int fogIndex, int d
 	tr.refdef.drawSurfs[index].sort = (shader->sortedIndex << QSORT_SHADERNUM_SHIFT) | tr.shiftedEntityNum |
 									  (fogIndex << QSORT_FOGNUM_SHIFT) | (int)dlightMap;
 	tr.refdef.drawSurfs[index].surface = surface;
+	tr.refdef.drawSurfs[index].cubemapIndex = cubemapIndex;
 	tr.refdef.numDrawSurfs++;
+}
+
+/*
+=================
+R_AddDrawSurf
+=================
+*/
+void R_AddDrawSurf(surfaceType_t *surface, shader_t *shader, int fogIndex, int dlightMap) {
+	int cubemapIndex = 0;
+
+	if (r_cubeMapping->integer && tr.numCubemaps && tr.currentEntity && tr.currentEntity != &tr.worldEntity) {
+		cubemapIndex = R_CubemapForPoint((float *)tr.currentEntity->e.origin);
+	}
+
+	R_AddDrawSurfCubemap(surface, shader, fogIndex, dlightMap, cubemapIndex);
 }
 
 /*
@@ -1427,30 +1443,32 @@ static void R_SortDrawSurfs(drawSurf_t *drawSurfs, int numDrawSurfs) {
 
 	// check for any pass through drawing, which
 	// may cause another view to be rendered first
-	for (i = 0; i < numDrawSurfs; i++) {
-		R_DecomposeSort((drawSurfs + i)->sort, &entityNum, &shader, &fogNum, &dlighted);
+	if (!tr.viewParms.isCubemap) {
+		for (i = 0; i < numDrawSurfs; i++) {
+			R_DecomposeSort((drawSurfs + i)->sort, &entityNum, &shader, &fogNum, &dlighted);
 
-		if (shader->sort > SS_PORTAL) {
-			break;
-		}
-
-		// no shader should ever have this sort type
-		if (shader->sort == SS_BAD) {
-			ri.Error(ERR_DROP, "Shader '%s'with sort == SS_BAD", shader->name);
-		}
-
-		// if the mirror was completely clipped away, we may need to check another surface
-		if (R_MirrorViewBySurface((drawSurfs + i), entityNum)) {
-			// this is a debug option to see exactly what is being mirrored
-			if (r_portalOnly->integer) {
-				return;
+			if (shader->sort > SS_PORTAL) {
+				break;
 			}
+
+			// no shader should ever have this sort type
+			if (shader->sort == SS_BAD) {
+				ri.Error(ERR_DROP, "Shader '%s'with sort == SS_BAD", shader->name);
+			}
+
+			// if the mirror was completely clipped away, we may need to check another surface
+			if (R_MirrorViewBySurface((drawSurfs + i), entityNum)) {
+				// this is a debug option to see exactly what is being mirrored
+				if (r_portalOnly->integer) {
+					return;
+				}
 #ifndef USE_BUFFER_CLEAR
-			if (r_fastsky->integer == 0 || !vk.clearAttachment) {
+				if (r_fastsky->integer == 0 || !vk.clearAttachment) {
 #else
-			if (r_fastsky->integer == 0) {
+				if (r_fastsky->integer == 0) {
 #endif
-				break; // only one mirror view at a time
+					break; // only one mirror view at a time
+				}
 			}
 		}
 	}

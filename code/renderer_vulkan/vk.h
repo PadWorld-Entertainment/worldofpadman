@@ -37,8 +37,8 @@
 #endif
 // #define MIN_IMAGE_ALIGN (128*1024)
 #define MAX_ATTACHMENTS_IN_POOL                                                                                        \
-	(36 + VK_NUM_BLOOM_PASSES * 2) // depth + msaa + resolve + depth-resolve + screenmap + bloom + sun_shadow[4] +
-								   // screen_shadow[2] + pshadow[16]
+	(56 + VK_NUM_BLOOM_PASSES * 2) // depth + msaa + resolve + depth-resolve + screenmap + bloom + sun_shadow[4] +     \
+								   // screen_shadow[2] + pshadow[16] + ssao[2] + sunrays[2] + post_scratch + exposure[6]
 
 #define VK_DESC_STORAGE 0
 #define VK_DESC_UNIFORM 0
@@ -235,10 +235,11 @@ typedef struct vkUniform_s {
 	vec4_t directedLight;  // xyz = entity directed light (0..1), w = deluxeSpecular
 	vec4_t ambientLight;   // xyz = entity ambient light (0..1), w = parallaxMapOffset
 	vec4_t lightDir;	   // xyz = entity light direction (object space), w = packed glossType/parallaxShadows
-	// sun shadow & screen parameters (appended after first 208 bytes, total 256 bytes):
+	// sun shadow & screen parameters (appended after first 208 bytes, total 272 bytes):
 	vec4_t sunDir;	   // xyz = sun direction (object space), w = sunlightMode
 	vec4_t sunColor;   // rgb = sun color, a = sunShadowScale
 	vec4_t screenInfo; // xy = 1/renderWidth, 1/renderHeight, z = sunShadowsActive, w = r_pbr
+	vec4_t cubeMapInfo; // xyz = (cubemapOrigin - viewOrigin)/parallaxRadius, w = 1/parallaxRadius
 } vkUniform_t;
 
 #define LIGHTALL_LIGHTMAP (1u << 0)
@@ -249,6 +250,7 @@ typedef struct vkUniform_s {
 #define LIGHTALL_DELUXEMAP (1u << 5)
 #define LIGHTALL_SPECULARMAP (1u << 6)
 #define LIGHTALL_SHADOWMAP (1u << 7)
+#define LIGHTALL_CUBEMAP (1u << 8)
 
 #define TESS_XYZ (1)
 #define TESS_RGBA0 (2)
@@ -352,7 +354,14 @@ void vk_update_descriptor(int index, VkDescriptorSet descriptor);
 void vk_update_descriptor_offset(int index, uint32_t offset);
 VkDescriptorSet vk_get_material_descriptor(const image_t *diffuse, const image_t *lightmap, const image_t *normal,
 										   const image_t *deluxe, const image_t *specular, const image_t *fog,
-										   const image_t *shadow);
+										   const image_t *shadow, const image_t *cubemap);
+void vk_run_ssao(float zNear, float zFar, float fovX, float fovY);
+void vk_post_process(void);
+void vk_create_cubemap_image(image_t *image, int size, int mipLevels);
+void vk_upload_cubemap_face(image_t *image, int face, int mip, int width, int height, const byte *data, int dataSize);
+void vk_capture_cubemap_face(image_t *cubemap, int face, int size);
+void vk_generate_cubemap_mips(image_t *cubemap, int size, int mipLevels);
+void vk_readback_cubemap_face(const image_t *cubemap, int face, int size, byte *dstRgba);
 void vk_bind_material_descriptor(VkDescriptorSet descriptor);
 void vk_bind_lighting_tangent(int stage, int bundle);
 
@@ -449,29 +458,41 @@ typedef struct {
 		VkRenderPass bloom_extract;
 		VkRenderPass blur[VK_NUM_BLOOM_PASSES * 2]; // horizontal-vertical pairs
 		VkRenderPass post_bloom;
+		VkRenderPass post_resume;
+		VkRenderPass hdr_post;
+		VkRenderPass exposure_clear;
+		VkRenderPass exposure_blend;
 	} render_pass;
 
 	VkDescriptorPool descriptor_pool;
 	VkDescriptorSetLayout set_layout_sampler;	 // combined image sampler
 	VkDescriptorSetLayout set_layout_uniform;	 // dynamic uniform buffer
 	VkDescriptorSetLayout set_layout_storage;	 // feedback buffer
-	VkDescriptorSetLayout set_layout_material;	 // lightall material textures (bindings 0..6)
+	VkDescriptorSetLayout set_layout_material;	 // lightall material textures (bindings 0..7)
 	VkDescriptorSetLayout set_layout_shadowmask; // sceneDepth + 4 cascade shadow maps
 	VkDescriptorSetLayout set_layout_depthblur;	 // image + depth sampler
+	VkDescriptorSetLayout set_layout_tonemap;	 // sceneColor + levelsMap + ssaoMap + sunraysMap
 
-	VkPipelineLayout pipeline_layout;			   // default shaders
-	VkPipelineLayout pipeline_layout_storage;	   // flare test shader layout
-	VkPipelineLayout pipeline_layout_post_process; // post-processing
-	VkPipelineLayout pipeline_layout_blend;		   // post-processing
-	VkPipelineLayout pipeline_layout_lightall;	   // lightall & material dlight shaders
-	VkPipelineLayout pipeline_layout_shadowmask;   // shadowmask fullscreen pass
-	VkPipelineLayout pipeline_layout_depthblur;	   // depth-aware blur pass
-	VkPipelineLayout pipeline_layout_pshadow;	   // projected shadow pass
+	VkPipelineLayout pipeline_layout;				   // default shaders
+	VkPipelineLayout pipeline_layout_storage;		   // flare test shader layout
+	VkPipelineLayout pipeline_layout_post_process;	   // post-processing
+	VkPipelineLayout pipeline_layout_blend;			   // post-processing
+	VkPipelineLayout pipeline_layout_lightall;		   // lightall & material dlight shaders
+	VkPipelineLayout pipeline_layout_shadowmask;	   // shadowmask fullscreen pass
+	VkPipelineLayout pipeline_layout_depthblur;		   // depth-aware blur pass
+	VkPipelineLayout pipeline_layout_pshadow;		   // projected shadow pass
+	VkPipelineLayout pipeline_layout_ssao;			   // SSAO fullscreen pass
+	VkPipelineLayout pipeline_layout_sunrays_extract;  // sun rays extraction pass
+	VkPipelineLayout pipeline_layout_sunrays_blur;	   // sun rays radial blur pass
+	VkPipelineLayout pipeline_layout_calclevels;	   // auto-exposure luminance reduction
+	VkPipelineLayout pipeline_layout_tonemap;		   // filmic tonemap + composite pass
 
 	VkDescriptorSet color_descriptor;
 	VkDescriptorSet shadowmask_descriptor;
 	VkDescriptorSet depth_resolve_descriptor;
 	VkDescriptorSet depthblur_descriptor[2];
+	VkDescriptorSet post_scratch_descriptor;
+	VkDescriptorSet tonemap_descriptor;
 
 	VkImage color_image;
 	VkImageView color_image_view;
@@ -529,6 +550,39 @@ typedef struct {
 		VkImageView image_view;
 	} capture;
 
+	VkImage post_scratch_image;
+	VkImageView post_scratch_view;
+
+	struct {
+		VkImage image[2];
+		VkImageView view[2];
+		VkDescriptorSet descriptor;
+		VkDescriptorSet blur_descriptor[2];
+		uint32_t width;
+		uint32_t height;
+	} ssao;
+
+	struct {
+		VkImage image[2];
+		VkImageView view[2];
+		VkDescriptorSet extract_descriptor;
+		VkDescriptorSet blur_descriptor[2];
+		uint32_t width;
+		uint32_t height;
+	} sunrays;
+
+	struct {
+		VkFormat format;
+		VkImage mip_image[4];
+		VkImageView mip_view[4];
+		VkImage target_image;
+		VkImageView target_view;
+		VkImage calc_image;
+		VkImageView calc_view;
+		VkDescriptorSet mip_descriptor[5]; // [0..3]: mip 0..3 -> next, [4]: target -> calc blend
+		qboolean calc_initialized;
+	} exposure;
+
 	struct {
 		VkFramebuffer blur[VK_NUM_BLOOM_PASSES * 2];
 		VkFramebuffer bloom_extract;
@@ -539,6 +593,12 @@ typedef struct {
 		VkFramebuffer sun_shadow[MAX_SHADOW_CASCADES];
 		VkFramebuffer screen_shadow[2];
 		VkFramebuffer pshadow[MAX_DRAWN_PSHADOWS];
+		VkFramebuffer post_scratch;
+		VkFramebuffer ssao[2];
+		VkFramebuffer sunrays[2];
+		VkFramebuffer exposure_mip[4];
+		VkFramebuffer exposure_target;
+		VkFramebuffer exposure_calc;
 		VkFramebuffer screenmap;
 		VkFramebuffer capture;
 	} framebuffers;
@@ -629,6 +689,14 @@ typedef struct {
 		VkShaderModule depthblur_v_fs;
 		VkShaderModule pshadow_vs;
 		VkShaderModule pshadow_fs;
+
+		VkShaderModule ssao_fs;
+		VkShaderModule sunrays_extract_fs;
+		VkShaderModule sunrays_blur_fs;
+		VkShaderModule calclevels_first_fs;
+		VkShaderModule calclevels_down_fs;
+		VkShaderModule tonemap_fs;
+		VkShaderModule post_copy_fs;
 	} modules;
 
 	VkPipelineCache pipelineCache;
@@ -697,6 +765,16 @@ typedef struct {
 	VkPipeline shadowmask_pipelines[3]; // [shadowFilter 0/1/2]
 	VkPipeline depthblur_pipelines[2];	// [0: horizontal, 1: vertical]
 	VkPipeline pshadow_pipeline;
+
+	VkPipeline ssao_pipeline;
+	VkPipeline ssao_blur_pipelines[2];
+	VkPipeline sunrays_extract_pipeline;
+	VkPipeline sunrays_blur_pipeline;
+	VkPipeline calclevels_first_pipeline;
+	VkPipeline calclevels_down_pipeline;
+	VkPipeline exposure_blend_pipeline;
+	VkPipeline tonemap_pipeline;
+	VkPipeline post_copy_pipeline;
 
 	uint32_t frame_count;
 	qboolean active;
@@ -797,6 +875,8 @@ typedef struct {
 	const image_t *fog;
 	const image_t *shadow;
 	VkImageView shadow_view;
+	const image_t *cubemap;
+	VkImageView cubemap_view;
 	VkDescriptorSet descriptor;
 } vk_material_set_t;
 

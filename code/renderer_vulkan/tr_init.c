@@ -128,6 +128,22 @@ cvar_t *r_forceSunLightScale;
 cvar_t *r_forceSunAmbientScale;
 cvar_t *r_pshadowDist;
 
+cvar_t *r_postProcess;
+cvar_t *r_toneMap;
+cvar_t *r_forceToneMap;
+cvar_t *r_forceToneMapMin;
+cvar_t *r_forceToneMapAvg;
+cvar_t *r_forceToneMapMax;
+cvar_t *r_autoExposure;
+cvar_t *r_forceAutoExposure;
+cvar_t *r_forceAutoExposureMin;
+cvar_t *r_forceAutoExposureMax;
+cvar_t *r_cameraExposure;
+cvar_t *r_ssao;
+cvar_t *r_drawSunRays;
+cvar_t *r_cubeMapping;
+cvar_t *r_cubemapSize;
+
 cvar_t *r_dlightBacks;
 
 cvar_t *r_lodbias;
@@ -1008,6 +1024,7 @@ static void R_Register(void) {
 	ri.Cmd_AddCommand("screenshotBMP", R_ScreenShot_f);
 	ri.Cmd_AddCommand("gfxinfo", GfxInfo_f);
 	ri.Cmd_AddCommand("vkinfo", VkInfo_f);
+	ri.Cmd_AddCommand("exportCubemaps", R_ExportCubemaps_f);
 
 	//
 	// temporary latched variables that can only change over a restart
@@ -1454,6 +1471,32 @@ static void R_Register(void) {
 	r_pshadowDist = ri.Cvar_Get("r_pshadowDist", "128", CVAR_ARCHIVE_ND);
 	ri.Cvar_SetDescription(r_pshadowDist, "Maximum projection distance for entity projected shadows.");
 
+	r_postProcess = ri.Cvar_Get("r_postProcess", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_postProcess, "Enable HDR post-processing.");
+	r_toneMap = ri.Cvar_Get("r_toneMap", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_toneMap, "Enable filmic tone mapping (requires r_hdr 1 and r_postProcess 1).");
+	r_forceToneMap = ri.Cvar_Get("r_forceToneMap", "0", CVAR_CHEAT);
+	r_forceToneMapMin = ri.Cvar_Get("r_forceToneMapMin", "-8.0", CVAR_CHEAT);
+	r_forceToneMapAvg = ri.Cvar_Get("r_forceToneMapAvg", "-2.0", CVAR_CHEAT);
+	r_forceToneMapMax = ri.Cvar_Get("r_forceToneMapMax", "0.0", CVAR_CHEAT);
+	r_autoExposure = ri.Cvar_Get("r_autoExposure", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_autoExposure, "Enable automatic exposure adaptation.");
+	r_forceAutoExposure = ri.Cvar_Get("r_forceAutoExposure", "0", CVAR_CHEAT);
+	r_forceAutoExposureMin = ri.Cvar_Get("r_forceAutoExposureMin", "-2.0", CVAR_CHEAT);
+	r_forceAutoExposureMax = ri.Cvar_Get("r_forceAutoExposureMax", "2.0", CVAR_CHEAT);
+	r_cameraExposure = ri.Cvar_Get("r_cameraExposure", "1", CVAR_CHEAT);
+	r_ssao = ri.Cvar_Get("r_ssao", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_ssao, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_ssao, "Enable screen-space ambient occlusion.");
+	r_drawSunRays = ri.Cvar_Get("r_drawSunRays", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_drawSunRays, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_drawSunRays, "Enable dynamic screen-space sun rays.");
+	r_cubeMapping = ri.Cvar_Get("r_cubeMapping", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_cubeMapping, 0, 2, qtrue);
+	ri.Cvar_SetDescription(r_cubeMapping, "Enable environment cubemap reflections.");
+	r_cubemapSize = ri.Cvar_Get("r_cubemapSize", "128", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_cubemapSize, 32, 512, qtrue);
+
 	r_ext_supersample = ri.Cvar_Get("r_ext_supersample", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
 	ri.Cvar_CheckRange(r_ext_supersample, 0, 1, qtrue);
 	ri.Cvar_SetDescription(r_ext_supersample, "Super-sample anti-aliasing, requires \\r_fbo 1.");
@@ -1496,9 +1539,9 @@ void R_Init(void) {
 	// clear all our internal state
 	Com_Memset(&tr, 0, sizeof(tr));
 	tr.sunShadowScale = 0.5f;
-	tr.toneMinAvgMaxLevel[0] = 0.25f;
-	tr.toneMinAvgMaxLevel[1] = 0.5f;
-	tr.toneMinAvgMaxLevel[2] = 1.0f;
+	tr.toneMinAvgMaxLevel[0] = -8.0f;
+	tr.toneMinAvgMaxLevel[1] = -2.0f;
+	tr.toneMinAvgMaxLevel[2] = 0.0f;
 	tr.autoExposureMinMax[0] = -2.0f;
 	tr.autoExposureMinMax[1] = 2.0f;
 	Com_Memset(&backEnd, 0, sizeof(backEnd));
@@ -1599,6 +1642,7 @@ static void RE_Shutdown(qboolean destroyWindow) {
 	ri.Cmd_RemoveCommand("gfxinfo");
 	ri.Cmd_RemoveCommand("shaderstate");
 	ri.Cmd_RemoveCommand("vkinfo");
+	ri.Cmd_RemoveCommand("exportCubemaps");
 
 	if (vk.device != VK_NULL_HANDLE) {
 		vk_wait_idle();

@@ -533,3 +533,125 @@ void RE_RenderScene(const refdef_t *fd) {
 
 	tr.frontEndMsec += ri.Milliseconds() - startTime;
 }
+
+void R_RenderCubemapSide(int cubemapIndex, int cubemapSide, qboolean subscene) {
+	refdef_t refdef;
+	viewParms_t parms;
+	int size;
+
+	(void)subscene;
+
+	if (cubemapIndex < 0 || cubemapIndex >= tr.numCubemaps) {
+		return;
+	}
+
+	size = MAX(r_cubemapSize->integer, 16);
+	size = MIN(size, (int)MIN(glConfig.vidWidth, glConfig.vidHeight));
+	if (vk.renderWidth > 0 && vk.renderHeight > 0) {
+		size = MIN(size, (int)MIN(vk.renderWidth, vk.renderHeight));
+	}
+	if (size < 16) {
+		return;
+	}
+
+	Com_Memset(&refdef, 0, sizeof(refdef));
+	VectorCopy(tr.cubemaps[cubemapIndex].origin, refdef.vieworg);
+
+	switch (cubemapSide) {
+	case 0: // +X
+		VectorSet(refdef.viewaxis[0], 1, 0, 0);
+		VectorSet(refdef.viewaxis[1], 0, 0, 1);
+		VectorSet(refdef.viewaxis[2], 0, 1, 0);
+		break;
+	case 1: // -X
+		VectorSet(refdef.viewaxis[0], -1, 0, 0);
+		VectorSet(refdef.viewaxis[1], 0, 0, -1);
+		VectorSet(refdef.viewaxis[2], 0, 1, 0);
+		break;
+	case 2: // +Y
+		VectorSet(refdef.viewaxis[0], 0, 1, 0);
+		VectorSet(refdef.viewaxis[1], -1, 0, 0);
+		VectorSet(refdef.viewaxis[2], 0, 0, -1);
+		break;
+	case 3: // -Y
+		VectorSet(refdef.viewaxis[0], 0, -1, 0);
+		VectorSet(refdef.viewaxis[1], -1, 0, 0);
+		VectorSet(refdef.viewaxis[2], 0, 0, 1);
+		break;
+	case 4: // +Z
+		VectorSet(refdef.viewaxis[0], 0, 0, 1);
+		VectorSet(refdef.viewaxis[1], -1, 0, 0);
+		VectorSet(refdef.viewaxis[2], 0, 1, 0);
+		break;
+	case 5: // -Z
+	default:
+		VectorSet(refdef.viewaxis[0], 0, 0, -1);
+		VectorSet(refdef.viewaxis[1], 1, 0, 0);
+		VectorSet(refdef.viewaxis[2], 0, 1, 0);
+		break;
+	}
+
+	refdef.fov_x = 90.0f;
+	refdef.fov_y = 90.0f;
+	refdef.width = size;
+	refdef.height = size;
+
+	tr.refdef.x = 0;
+	tr.refdef.y = 0;
+	tr.refdef.width = size;
+	tr.refdef.height = size;
+	tr.refdef.fov_x = 90.0f;
+	tr.refdef.fov_y = 90.0f;
+	VectorCopy(refdef.vieworg, tr.refdef.vieworg);
+	AxisCopy(refdef.viewaxis, tr.refdef.viewaxis);
+	tr.refdef.time = 0;
+	tr.refdef.floatTime = 0.0;
+	tr.refdef.rdflags = 0;
+	Com_Memset(tr.refdef.areamask, 0, sizeof(tr.refdef.areamask));
+	tr.refdef.areamaskModified = qtrue;
+	tr.refdef.sunShadowsActive = qfalse;
+	tr.refdef.numPshadows = 0;
+
+	tr.refdef.numDrawSurfs = r_firstSceneDrawSurf;
+	tr.refdef.drawSurfs = backEndData->drawSurfs;
+#ifdef USE_PMLIGHT
+	tr.refdef.numLitSurfs = r_firstSceneLitSurf;
+	tr.refdef.litSurfs = backEndData->litSurfs;
+#endif
+	tr.refdef.num_entities = 0;
+	tr.refdef.entities = &backEndData->entities[r_firstSceneEntity];
+	tr.refdef.num_dlights = 0;
+	tr.refdef.dlights = &backEndData->dlights[r_firstSceneDlight];
+	tr.refdef.numPolys = 0;
+	tr.refdef.polys = &backEndData->polys[r_firstScenePoly];
+
+	tr.frameSceneNum++;
+	tr.sceneCount++;
+
+	Com_Memset(&parms, 0, sizeof(parms));
+	parms.viewportX = 0;
+	parms.viewportY = glConfig.vidHeight - size;
+	parms.viewportWidth = size;
+	parms.viewportHeight = size;
+	parms.scissorX = 0;
+	parms.scissorY = glConfig.vidHeight - size;
+	parms.scissorWidth = size;
+	parms.scissorHeight = size;
+	parms.portalView = PV_MIRROR;
+	parms.isCubemap = qtrue;
+	parms.fovX = 90.0f;
+	parms.fovY = 90.0f;
+	VectorCopy(refdef.vieworg, parms.or.origin);
+	AxisCopy(refdef.viewaxis, parms.or.axis);
+	VectorCopy(refdef.vieworg, parms.pvsOrigin);
+
+	R_RenderView(&parms);
+
+	r_firstSceneDrawSurf = tr.refdef.numDrawSurfs;
+#ifdef USE_PMLIGHT
+	r_firstSceneLitSurf = tr.refdef.numLitSurfs;
+#endif
+	r_firstSceneEntity = r_numentities;
+	r_firstSceneDlight = r_numdlights;
+	r_firstScenePoly = r_numpolys;
+}
