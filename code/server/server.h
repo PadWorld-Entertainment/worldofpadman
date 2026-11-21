@@ -100,6 +100,7 @@ typedef struct {
 	char *configstrings[MAX_CONFIGSTRINGS];
 	svEntity_t svEntities[MAX_GENTITIES];
 
+	char *externalEntityString;
 	const char *entityParsePoint; // used during game VM init
 
 	// the game virtual machine will update these on init and changes
@@ -388,6 +389,7 @@ void SV_GetUserinfo(int index, char *buffer, int bufferSize);
 
 void SV_ChangeMaxClients(void);
 void SV_SpawnServer(const char *server, qboolean killBots);
+char *SV_EntityString(void);
 
 //
 // sv_client.c

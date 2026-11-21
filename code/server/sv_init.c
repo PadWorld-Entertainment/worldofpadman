@@ -31,6 +31,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <SDL.h>
 #endif
 
+#define MAX_EXTERNAL_ENTITIES_SIZE (256 * 1024)
+
+static cvar_t *g_externalEntities;
+
 /*
 ===============
 SV_SendConfigstring
@@ -371,12 +375,56 @@ SV_ClearServer
 static void SV_ClearServer(void) {
 	int i;
 
+	if (sv.externalEntityString) {
+		Z_Free(sv.externalEntityString);
+	}
+
 	for (i = 0; i < MAX_CONFIGSTRINGS; i++) {
 		if (sv.configstrings[i]) {
 			Z_Free(sv.configstrings[i]);
 		}
 	}
 	Com_Memset(&sv, 0, sizeof(sv));
+}
+
+char *SV_EntityString(void) {
+	return sv.externalEntityString ? sv.externalEntityString : CM_EntityString();
+}
+
+static void SV_LoadExternalEntities(const char *mapname) {
+	char path[MAX_QPATH];
+	fileHandle_t file;
+	long length;
+	char *data;
+	int bytesRead;
+
+	if (!g_externalEntities->integer) {
+		return;
+	}
+
+	Com_sprintf(path, sizeof(path), "maps/%s.ent", mapname);
+	length = FS_FOpenFileRead(path, &file, qtrue);
+	if (!file) {
+		return;
+	}
+	if (length <= 0 || length > MAX_EXTERNAL_ENTITIES_SIZE) {
+		FS_FCloseFile(file);
+		Com_Printf(S_COLOR_YELLOW "Ignoring %s: expected 1 to %d bytes.\n", path, MAX_EXTERNAL_ENTITIES_SIZE);
+		return;
+	}
+
+	// COM_Parse can step past the terminator while reading an unclosed quote.
+	data = Z_Malloc(length + 2);
+	bytesRead = FS_Read(data, length, file);
+	FS_FCloseFile(file);
+	if (bytesRead != length || memchr(data, '\0', length)) {
+		Z_Free(data);
+		Com_Printf(S_COLOR_YELLOW "Ignoring %s: could not read entity text.\n", path);
+		return;
+	}
+
+	sv.externalEntityString = data;
+	Com_Printf("Loaded external entities from %s.\n", path);
 }
 
 /*
@@ -494,6 +542,7 @@ void SV_SpawnServer(const char *server, qboolean killBots) {
 	FS_Restart(sv.checksumFeed);
 
 	CM_LoadMap(va("maps/%s.bsp", server), qfalse, &checksum);
+	SV_LoadExternalEntities(server);
 
 	// set serverinfo visible name
 	Cvar_Set("mapname", server);
@@ -687,6 +736,8 @@ void SV_Init(void) {
 	Cvar_Get("sv_referencedPakNames", "", CVAR_SYSTEMINFO | CVAR_ROM);
 
 	// server vars
+	g_externalEntities = Cvar_Get("g_externalEntities", "0", CVAR_ARCHIVE);
+	Cvar_SetDescription(g_externalEntities, "Use maps/<mapname>.ent as the entity list on the next full map load.");
 	sv_rconPassword = Cvar_Get("rconPassword", "", CVAR_TEMP);
 	sv_privatePassword = Cvar_Get("sv_privatePassword", "", CVAR_TEMP);
 	sv_fps = Cvar_Get("sv_fps", "20", CVAR_TEMP);
