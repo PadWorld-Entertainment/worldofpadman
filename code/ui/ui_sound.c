@@ -210,7 +210,7 @@ UI_SoundOptions_UpdateMenuItems
 static void UI_SoundOptions_UpdateMenuItems(void) {
 	char buf[128];
 
-	if (Q_stricmp(UI_Cvar_VariableString("cl_renderer"), "opengl2")) {
+	if (!UI_RendererSupportsEffects(UI_Cvar_VariableString("cl_renderer"))) {
 		soundOptionsInfo.effects.generic.flags |= QMF_GRAYED;
 	} else {
 		soundOptionsInfo.effects.generic.flags &= ~QMF_GRAYED;

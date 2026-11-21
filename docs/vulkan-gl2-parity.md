@@ -296,3 +296,18 @@ Aktuell sperren mehrere Menü-Dateien Features explizit auf `"opengl2"`. Sobald 
 1. `code/ui/` (`ui_effects.c`, `ui_display.c`, `ui_video.c`, `ui_sound.c`, `ui_network.c`) für `"vulkan"` freischalten.
 2. Optional GPU-Skinning (IQM/MDR), GPU-Morphing (MD3) und GPU-Vertex-Deforms für bessere Performance in Shadow- & Depth-Passes.
 3. Vulkan-Validation-Layer-Prüfung (0 Errors/Warnings) und A/B-Screenshot-Vergleich GL2 vs. Vulkan auf repräsentativen WoP-Maps (`wop_padshop`, `wop_airplane`, `wop_diner`, `wop_padgarden`).
+
+---
+
+## 11. Umsetzungsstatus
+
+Alle fünf Phasen der GL2-Parität sind im Code umgesetzt:
+
+- **Phase 1 – Fundament & Asset-Kompatibilität**: `.mtr`-Loading, GL2-Shader-Keywords (`q3gl2_sun`, `q3gl2_tonemap`, `stage`, Material-/Specular-/Parallax-Keywords, `vertexLit`, `$deluxemap`), `VK_FORMAT_R16G16B16A16_SFLOAT` HDR-Target, `r_ext_framebuffer_multisample`, `r_anaglyphMode` (`colorWriteMask`), DDS/BC1–BC7-Texturkompression.
+- **Bereinigung**: Entfernen sämtlicher `USE_VULKAN`-Reste und toter GL1-Codepfade aus `code/renderer_vulkan/` sowie Behebung des BSP-VBO-Grid-LoD-Stiching-Fehlers (`tr.mapLoading`).
+- **Phase 2 – Material- & Beleuchtungs-Pipeline (`lightall`)**: `tangent`/`lightdir` im Vertex-Layout und in Welt-VBOs, Deluxemaps, automatische `_nh`/`_n`/`_s`-Auflösung, `CollapseStagesToLightall`, 8-Binding-Material-Deskriptor, `lightall.vert`/`.frag`, Material-BRDF in `r_dlightMode >= 1`, `r_genNormalMaps`, `r_imageUpsample` (FCBI).
+- **Phase 3 – Depth-Prepass & Schatten**: Opaque/ATest-Depth-Prepass, MSAA-Depth-Resolve, 4-Kaskaden-CSM-Sun-Shadows (`shadowfill`, `shadowmask` PCF 0/1/2, `depthblur`), `r_sunlightMode` 1 & 2, projizierte Entity-Schatten (`pshadow`).
+- **Phase 4 – HDR-Post-Processing & Umgebungs-Effekte**: Filmic Tone Mapping & Auto-Exposure (`calclevels4x` 256→1 + Temporal Blend, `q3gl2_tonemap`, `r_cameraExposure`), SSAO (`ssao` + bilaterales `depthblur`), Dynamic Sun Rays (`sunrays_extract` + Radial-Blur), Cubemaps (`r_cubeMapping`, `exportCubemaps`, DDS-Caching, Parallax-Cubemap-Sampling + `EnvironmentBRDF`).
+- **Phase 5 – WoP-UI**: Freischaltung des **Effects**-Menüs (`ui_effects.c`, `ui_display.c`, `ui_sound.c`, `ui_network.c`, `ui_video.c`) und MSAA-Handling für `"vulkan"`.
+
+> **Hinweis zur Abnahme**: Build, QVM-Kompilierung (`qvm_ui`), UI-Unit-Tests (`woptest-ui`) sowie `ldd -r`-Symbolprüfungen werden automatisiert geprüft. In-Game-Laufzeitprüfungen (Vulkan Validation Layers und visueller A/B-Screenshot-Vergleich auf WoP-Maps) bleiben als manuelle GPU-/Display-Verifikation empfohlen.

@@ -142,7 +142,7 @@ UI_NetworkOptions_SetMenuItems
 static void UI_NetworkOptions_SetMenuItems(void) {
 	int rate;
 
-	if (Q_stricmp(UI_Cvar_VariableString("cl_renderer"), "opengl2")) {
+	if (!UI_RendererSupportsEffects(UI_Cvar_VariableString("cl_renderer"))) {
 		networkOptionsInfo.effects.generic.flags |= QMF_GRAYED;
 	} else {
 		networkOptionsInfo.effects.generic.flags &= ~QMF_GRAYED;
