@@ -489,6 +489,9 @@ void RE_RenderScene(const refdef_t *fd) {
 	tr.drawSurfCmd = NULL;
 	tr.numDrawSurfCmds = 0;
 
+	R_RenderSunShadowMaps(fd);
+	R_CollectPshadows(fd);
+
 	R_RenderView(&parms);
 
 	if (tr.needScreenMap) {

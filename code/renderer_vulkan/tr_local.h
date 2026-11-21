@@ -572,6 +572,19 @@ typedef struct {
 #endif
 	qboolean switchRenderPass;
 	qboolean needScreenMap;
+
+	vec4_t sunDir;
+	vec4_t sunCol;
+	vec4_t sunAmbCol;
+	float sunShadowMvp[MAX_SHADOW_CASCADES][16];
+	float sunShadowProj[MAX_SHADOW_CASCADES][16];
+	orientationr_t sunShadowWorld[MAX_SHADOW_CASCADES];
+	int firstSunShadowSurf[MAX_SHADOW_CASCADES];
+	int numSunShadowSurfs[MAX_SHADOW_CASCADES];
+	qboolean sunShadowsActive;
+
+	int numPshadows;
+	pshadow_t pshadows[MAX_DRAWN_PSHADOWS];
 } trRefdef_t;
 
 typedef struct image_s {
@@ -660,6 +673,7 @@ typedef struct {
 	vec3_t visBounds[2];
 	float zFar;
 	stereoFrame_t stereoFrame;
+	qboolean isShadowMap;
 #ifdef USE_PMLIGHT
 	// each view will have its own dlight set
 	unsigned int num_dlights;
@@ -1150,6 +1164,7 @@ typedef struct {
 
 	qboolean screenMapDone;
 	qboolean doneBloom;
+	qboolean sunShadowsActive;
 
 } backEndState_t;
 
@@ -1192,6 +1207,7 @@ typedef struct {
 	image_t *whiteImage;		 // full of 0xff
 	image_t *identityLightImage; // full of tr.identityLightByte
 	image_t *flatNormalImage;	 // (128, 128, 255, 255) flat tangent-space normal
+	image_t *screenShadowImage;	 // screen-space sun shadow mask (fallback white)
 
 	shader_t *defaultShader;
 	shader_t *whiteShader;
@@ -1238,6 +1254,8 @@ typedef struct {
 	float sunShadowScale;
 	vec3_t toneMinAvgMaxLevel;
 	vec2_t autoExposureMinMax;
+	vec3_t lastCascadeSunDirection;
+	float lastCascadeSunMvp[16];
 
 	frontEndCounters_t pc;
 	int frontEndMsec; // not in pc due to clearing issue
@@ -1365,6 +1383,20 @@ extern cvar_t *r_imageUpsample;
 extern cvar_t *r_imageUpsampleMaxSize;
 extern cvar_t *r_imageUpsampleType;
 extern cvar_t *r_pbr;
+
+extern cvar_t *r_depthPrepass;
+extern cvar_t *r_sunShadows;
+extern cvar_t *r_sunlightMode;
+extern cvar_t *r_shadowFilter;
+extern cvar_t *r_shadowBlur;
+extern cvar_t *r_shadowMapSize;
+extern cvar_t *r_shadowCascadeZNear;
+extern cvar_t *r_shadowCascadeZFar;
+extern cvar_t *r_shadowCascadeZBias;
+extern cvar_t *r_forceSun;
+extern cvar_t *r_forceSunLightScale;
+extern cvar_t *r_forceSunAmbientScale;
+extern cvar_t *r_pshadowDist;
 
 extern cvar_t *r_dlightBacks; // dlight non-facing surfaces for continuity
 
@@ -2020,5 +2052,10 @@ image_t *R_FindOrCreateNormalMap(const image_t *diffuseImg);
 void R_LoadDDS(const char *filename, byte **pic, int *width, int *height, VkFormat *picFormat, int *numMips,
 			   int *dataSize);
 void R_SaveDDS(const char *filename, byte *pic, int width, int height, int depth);
+
+void R_RenderSunShadowMaps(const refdef_t *fd);
+void R_CollectPshadows(const refdef_t *fd);
+void RB_SetStageIteratorOverride(void (*fn)(void));
+image_t *R_GetAnimatedImage(const textureBundle_t *bundle);
 
 #endif // TR_LOCAL_H

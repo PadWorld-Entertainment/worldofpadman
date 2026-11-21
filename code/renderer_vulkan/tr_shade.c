@@ -46,7 +46,7 @@ SURFACE SHADERS
 
 shaderCommands_t tess;
 
-static image_t *R_GetAnimatedImage(const textureBundle_t *bundle) {
+image_t *R_GetAnimatedImage(const textureBundle_t *bundle) {
 	int64_t index;
 	double v;
 
@@ -811,6 +811,21 @@ static void RB_IterateStagesGeneric(const shaderCommands_t *input, qboolean fogC
 			VectorCopy(ent->lightDir, uniform.lightDir);
 			uniform.lightDir[3] = (float)((r_glossType->integer & 7) + (r_parallaxMapShadows->integer ? 8 : 0));
 
+			if (backEnd.currentEntity && backEnd.currentEntity != &tr.worldEntity) {
+				uniform.sunDir[0] = DotProduct(backEnd.refdef.sunDir, backEnd.currentEntity->e.axis[0]);
+				uniform.sunDir[1] = DotProduct(backEnd.refdef.sunDir, backEnd.currentEntity->e.axis[1]);
+				uniform.sunDir[2] = DotProduct(backEnd.refdef.sunDir, backEnd.currentEntity->e.axis[2]);
+			} else {
+				VectorCopy(backEnd.refdef.sunDir, uniform.sunDir);
+			}
+			uniform.sunDir[3] = backEnd.refdef.sunDir[3];
+			VectorCopy(backEnd.refdef.sunCol, uniform.sunColor);
+			uniform.sunColor[3] = backEnd.refdef.sunCol[3];
+			uniform.screenInfo[0] = 1.0f / (float)MAX(vk.renderWidth, 1U);
+			uniform.screenInfo[1] = 1.0f / (float)MAX(vk.renderHeight, 1U);
+			uniform.screenInfo[2] = backEnd.sunShadowsActive ? 1.0f : 0.0f;
+			uniform.screenInfo[3] = 0.0f;
+
 			VK_PushUniform(&uniform);
 			pushUniform = qfalse;
 
@@ -821,7 +836,8 @@ static void RB_IterateStagesGeneric(const shaderCommands_t *input, qboolean fogC
 			}
 
 			matSet = vk_get_material_descriptor(diffuseImg, lightmapImg, pStage->normalMap, pStage->deluxeMap,
-												pStage->specularMap, tr.fogImage, tr.whiteImage);
+												pStage->specularMap, tr.fogImage,
+												backEnd.sunShadowsActive ? tr.screenShadowImage : tr.whiteImage);
 
 			vk_bind_pipeline(pipeline);
 			vk_bind_material_descriptor(matSet);
@@ -1131,6 +1147,12 @@ void RB_StageIteratorGeneric(void) {
 }
 
 
+static void (*rb_stageIteratorOverride)(void) = NULL;
+
+void RB_SetStageIteratorOverride(void (*fn)(void)) {
+	rb_stageIteratorOverride = fn;
+}
+
 /*
 ** RB_EndSurface
 */
@@ -1150,6 +1172,14 @@ void RB_EndSurface(void) {
 
 	if (input->numVertexes > SHADER_MAX_VERTEXES) {
 		ri.Error(ERR_DROP, "RB_EndSurface() - SHADER_MAX_VERTEXES hit");
+	}
+
+	if (rb_stageIteratorOverride != NULL) {
+		rb_stageIteratorOverride();
+		tess.numIndexes = 0;
+		tess.numVertexes = 0;
+		tess.vboIndex = 0;
+		return;
 	}
 
 	if (tess.shader == tr.shadowShader) {

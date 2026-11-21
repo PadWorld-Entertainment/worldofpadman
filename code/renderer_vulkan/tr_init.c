@@ -114,6 +114,20 @@ cvar_t *r_imageUpsampleMaxSize;
 cvar_t *r_imageUpsampleType;
 cvar_t *r_pbr;
 
+cvar_t *r_depthPrepass;
+cvar_t *r_sunShadows;
+cvar_t *r_sunlightMode;
+cvar_t *r_shadowFilter;
+cvar_t *r_shadowBlur;
+cvar_t *r_shadowMapSize;
+cvar_t *r_shadowCascadeZNear;
+cvar_t *r_shadowCascadeZFar;
+cvar_t *r_shadowCascadeZBias;
+cvar_t *r_forceSun;
+cvar_t *r_forceSunLightScale;
+cvar_t *r_forceSunAmbientScale;
+cvar_t *r_pshadowDist;
+
 cvar_t *r_dlightBacks;
 
 cvar_t *r_lodbias;
@@ -1405,6 +1419,40 @@ static void R_Register(void) {
 	r_pbr = ri.Cvar_Get("r_pbr", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
 	ri.Cvar_CheckRange(r_pbr, 0, 1, qtrue);
 	ri.Cvar_SetDescription(r_pbr, "Enable physically based rendering material interpretation.");
+
+	r_depthPrepass = ri.Cvar_Get("r_depthPrepass", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_CheckRange(r_depthPrepass, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_depthPrepass, "Enable depth-only prepass before main scene rendering.");
+	r_sunShadows = ri.Cvar_Get("r_sunShadows", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_sunShadows, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_sunShadows, "Enable cascaded sun shadow mapping.");
+	r_sunlightMode = ri.Cvar_Get("r_sunlightMode", "2", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_sunlightMode, 0, 2, qtrue);
+	ri.Cvar_SetDescription(r_sunlightMode, "Sunlight mode: 0: off, 1: modulate shadows, 2: primary sun + shadows.");
+	r_shadowFilter = ri.Cvar_Get("r_shadowFilter", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_shadowFilter, 0, 2, qtrue);
+	ri.Cvar_SetDescription(r_shadowFilter, "Shadow map PCF quality (0: none, 1: 3-tap, 2: 9-tap).");
+	r_shadowBlur = ri.Cvar_Get("r_shadowBlur", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_shadowBlur, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_shadowBlur, "Enable depth-aware bilateral blur on screen shadow mask.");
+	r_shadowMapSize = ri.Cvar_Get("r_shadowMapSize", "1024", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_shadowMapSize, 256, 4096, qtrue);
+	ri.Cvar_SetDescription(r_shadowMapSize, "Resolution of each cascaded sun shadow map.");
+	r_shadowCascadeZNear = ri.Cvar_Get("r_shadowCascadeZNear", "8", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_shadowCascadeZNear, "Near plane for sun shadow cascades.");
+	r_shadowCascadeZFar = ri.Cvar_Get("r_shadowCascadeZFar", "1024", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_shadowCascadeZFar, "Far plane for sun shadow cascades.");
+	r_shadowCascadeZBias = ri.Cvar_Get("r_shadowCascadeZBias", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_shadowCascadeZBias, "Z bias between sun shadow cascades.");
+	r_forceSun = ri.Cvar_Get("r_forceSun", "0", CVAR_CHEAT);
+	ri.Cvar_CheckRange(r_forceSun, 0, 2, qtrue);
+	ri.Cvar_SetDescription(r_forceSun, "Force dynamic sun shadows (1: map sun, 2: rotating sun).");
+	r_forceSunLightScale = ri.Cvar_Get("r_forceSunLightScale", "1.0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_forceSunLightScale, "Scale factor for forced sun direct light.");
+	r_forceSunAmbientScale = ri.Cvar_Get("r_forceSunAmbientScale", "0.5", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_forceSunAmbientScale, "Scale factor for forced sun ambient light.");
+	r_pshadowDist = ri.Cvar_Get("r_pshadowDist", "128", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_pshadowDist, "Maximum projection distance for entity projected shadows.");
 
 	r_ext_supersample = ri.Cvar_Get("r_ext_supersample", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
 	ri.Cvar_CheckRange(r_ext_supersample, 0, 1, qtrue);

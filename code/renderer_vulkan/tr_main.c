@@ -1365,6 +1365,21 @@ R_AddDrawSurf
 void R_AddDrawSurf(surfaceType_t *surface, shader_t *shader, int fogIndex, int dlightMap) {
 	int index;
 
+	if (tr.viewParms.isShadowMap) {
+		if (tr.refdef.numDrawSurfs >= MAX_DRAWSURFS - 4096) {
+			return;
+		}
+		if (shader->isSky || (shader->surfaceFlags & SURF_NOIMPACT)) {
+			return;
+		}
+		if (shader->sort > SS_OPAQUE) {
+			if (shader->numUnfoggedPasses <= 0 || shader->stages[0] == NULL ||
+				(shader->stages[0]->stateBits & GLS_ATEST_BITS) == 0) {
+				return;
+			}
+		}
+	}
+
 	// instead of checking for overflow, we just mask the index
 	// so it wraps around
 	index = tr.refdef.numDrawSurfs & DRAWSURF_MASK;
@@ -1486,7 +1501,11 @@ static void R_AddEntitySurfaces(void) {
 		// we don't want the hacked first person weapon position showing in
 		// mirrors, because the true body position will already be drawn
 		//
-		if ((ent->e.renderfx & RF_FIRST_PERSON) && (tr.viewParms.portalView != PV_NONE)) {
+		if ((ent->e.renderfx & RF_FIRST_PERSON) &&
+			(tr.viewParms.portalView != PV_NONE || tr.viewParms.isShadowMap)) {
+			continue;
+		}
+		if (tr.viewParms.isShadowMap && (ent->e.renderfx & RF_NOSHADOW)) {
 			continue;
 		}
 
@@ -1613,4 +1632,313 @@ void R_RenderView(const viewParms_t *parms) {
 	}
 
 	R_SortDrawSurfs(tr.refdef.drawSurfs + firstDrawSurf, numDrawSurfs - firstDrawSurf);
+}
+
+static void R_BuildOrthoMatrixVulkan(float left, float right, float bottom, float top, float zNear, float zFar,
+									 float out[16]) {
+	Com_Memset(out, 0, sizeof(float) * 16);
+	out[0] = 2.0f / (right - left);
+	out[5] = 2.0f / (top - bottom);
+	out[10] = -1.0f / (zFar - zNear);
+	out[12] = -(right + left) / (right - left);
+	out[13] = -(top + bottom) / (top - bottom);
+	out[14] = -zNear / (zFar - zNear);
+	out[15] = 1.0f;
+}
+
+static void R_BuildOrthoFrustum(viewParms_t *parms, float left, float right, float bottom, float top) {
+	// axis[0] = forward, axis[1] = left, axis[2] = up (Q3 basis); plane normals point INWARD
+	VectorCopy(parms->or.axis[1], parms->frustum[0].normal);
+	parms->frustum[0].dist = DotProduct(parms->or.origin, parms->frustum[0].normal) - right;
+
+	VectorNegate(parms->or.axis[1], parms->frustum[1].normal);
+	parms->frustum[1].dist = DotProduct(parms->or.origin, parms->frustum[1].normal) + left;
+
+	VectorCopy(parms->or.axis[2], parms->frustum[2].normal);
+	parms->frustum[2].dist = DotProduct(parms->or.origin, parms->frustum[2].normal) + bottom;
+
+	VectorNegate(parms->or.axis[2], parms->frustum[3].normal);
+	parms->frustum[3].dist = DotProduct(parms->or.origin, parms->frustum[3].normal) - top;
+
+	for (int i = 0; i < 4; i++) {
+		parms->frustum[i].type = PLANE_NON_AXIAL;
+		SetPlaneSignbits(&parms->frustum[i]);
+	}
+}
+
+void R_RenderSunShadowMaps(const refdef_t *fd) {
+	static const float cascadeFrac[MAX_SHADOW_CASCADES] = {0.06f, 0.20f, 0.50f, 1.0f};
+	vec3_t sunDir, sunCol;
+	vec3_t fwd, right, up, lightLeft, lightUp;
+	float zNear, zFar, splitNear, splitFar;
+	float tanHalfY, tanHalfX;
+	int smSize, c, i;
+	qboolean hasSun;
+
+	tr.refdef.sunShadowsActive = qfalse;
+	Com_Memset(tr.refdef.numSunShadowSurfs, 0, sizeof(tr.refdef.numSunShadowSurfs));
+	Com_Memset(tr.refdef.firstSunShadowSurf, 0, sizeof(tr.refdef.firstSunShadowSurf));
+
+	VectorCopy(tr.sunDirection, sunDir);
+	if (r_forceSun->integer == 2) {
+		float angle = tr.refdef.floatTime * 0.25f;
+		sunDir[0] = cosf(angle) * 0.65f;
+		sunDir[1] = sinf(angle) * 0.65f;
+		sunDir[2] = 0.76f;
+	}
+	if (VectorNormalize(sunDir) < 0.001f) {
+		VectorSet(sunDir, 0.45f, 0.30f, 0.90f);
+		VectorNormalize(sunDir);
+	}
+
+	VectorCopy(tr.sunLight, sunCol);
+	if (VectorLengthSquared(sunCol) < 0.0001f || r_forceSun->integer) {
+		VectorSet(sunCol, 1.0f, 0.95f, 0.85f);
+	}
+	if (r_forceSun->integer) {
+		VectorScale(sunCol, r_forceSunLightScale->value, sunCol);
+	}
+
+	tr.refdef.sunDir[0] = sunDir[0];
+	tr.refdef.sunDir[1] = sunDir[1];
+	tr.refdef.sunDir[2] = sunDir[2];
+	tr.refdef.sunDir[3] = (float)r_sunlightMode->integer;
+
+	tr.refdef.sunCol[0] = sunCol[0];
+	tr.refdef.sunCol[1] = sunCol[1];
+	tr.refdef.sunCol[2] = sunCol[2];
+	tr.refdef.sunCol[3] = tr.sunShadows ? tr.sunShadowScale : 0.5f;
+
+	VectorScale(sunCol, r_forceSunAmbientScale->value * 0.25f, tr.refdef.sunAmbCol);
+	tr.refdef.sunAmbCol[3] = 1.0f;
+
+	hasSun = (tr.sunShadows || r_forceSun->integer) ? qtrue : qfalse;
+	if (!hasSun || !r_sunShadows->integer || !r_sunlightMode->integer || !vk.fboActive || !tr.world ||
+		(fd->rdflags & RDF_NOWORLDMODEL) || fd->width <= 0 || fd->height <= 0) {
+		return;
+	}
+
+	zNear = MAX(r_shadowCascadeZNear->value, r_znear->value);
+	zFar = MAX(r_shadowCascadeZFar->value, zNear + 64.0f);
+
+	VectorCopy(fd->viewaxis[0], fwd);
+	VectorNegate(fd->viewaxis[1], right);
+	VectorCopy(fd->viewaxis[2], up);
+
+	tanHalfX = tanf(fd->fov_x * (float)M_PI / 360.0f);
+	tanHalfY = tanf(fd->fov_y * (float)M_PI / 360.0f);
+	smSize = vk.shadow_map_size > 0 ? (int)vk.shadow_map_size : 1024;
+
+	// Light view basis: axis[0] = -sunDir (toward ground)
+	VectorNegate(sunDir, tr.viewParms.or.axis[0]);
+	{
+		vec3_t refUp;
+		vec3_t lightFwd;
+		VectorCopy(tr.viewParms.or.axis[0], lightFwd);
+		if (fabsf(lightFwd[2]) > 0.9f) {
+			VectorSet(refUp, 1.0f, 0.0f, 0.0f);
+		} else {
+			VectorSet(refUp, 0.0f, 0.0f, 1.0f);
+		}
+		CrossProduct(refUp, lightFwd, lightLeft);
+		VectorNormalize(lightLeft);
+		CrossProduct(lightFwd, lightLeft, lightUp);
+		VectorNormalize(lightUp);
+	}
+
+	splitNear = r_znear->value;
+	for (c = 0; c < MAX_SHADOW_CASCADES; c++) {
+		viewParms_t cascadeParms;
+		vec3_t corners[8];
+		vec3_t center;
+		float radius = 0.0f;
+		float texelSize;
+		float projRight, projUp, projFwd;
+		float backDist, orthoZNear, orthoZFar;
+		float flippedProj[16];
+		int firstSurf, numSurfs;
+
+		splitFar = zNear + (zFar - zNear) * cascadeFrac[c];
+
+		for (i = 0; i < 8; i++) {
+			float d = (i & 4) ? splitFar : splitNear;
+			float sx = ((i & 1) ? 1.0f : -1.0f) * d * tanHalfX;
+			float sy = ((i & 2) ? 1.0f : -1.0f) * d * tanHalfY;
+			VectorCopy(fd->vieworg, corners[i]);
+			VectorMA(corners[i], d, fwd, corners[i]);
+			VectorMA(corners[i], sx, right, corners[i]);
+			VectorMA(corners[i], sy, up, corners[i]);
+		}
+
+		VectorClear(center);
+		for (i = 0; i < 8; i++) {
+			VectorAdd(center, corners[i], center);
+		}
+		VectorScale(center, 1.0f / 8.0f, center);
+
+		for (i = 0; i < 8; i++) {
+			float dist = Distance(center, corners[i]);
+			if (dist > radius) {
+				radius = dist;
+			}
+		}
+		radius = ceilf(radius * 0.0625f) * 16.0f;
+		if (radius < 64.0f) {
+			radius = 64.0f;
+		}
+
+		texelSize = (2.0f * radius) / (float)smSize;
+		// Snap center in light XY texel grid to prevent shadow swimming
+		projRight = -DotProduct(center, lightLeft);
+		projUp = DotProduct(center, lightUp);
+		projFwd = DotProduct(center, sunDir);
+		projRight = floorf(projRight / texelSize) * texelSize;
+		projUp = floorf(projUp / texelSize) * texelSize;
+
+		VectorClear(center);
+		VectorMA(center, -projRight, lightLeft, center);
+		VectorMA(center, projUp, lightUp, center);
+		VectorMA(center, projFwd, sunDir, center);
+
+		backDist = MAX(radius * 2.0f, 4096.0f);
+		orthoZNear = 1.0f + r_shadowCascadeZBias->value;
+		orthoZFar = backDist + radius * 1.5f + 256.0f;
+
+		Com_Memset(&cascadeParms, 0, sizeof(cascadeParms));
+		VectorMA(center, backDist, sunDir, cascadeParms.or.origin);
+		VectorNegate(sunDir, cascadeParms.or.axis[0]);
+		VectorCopy(lightLeft, cascadeParms.or.axis[1]);
+		VectorCopy(lightUp, cascadeParms.or.axis[2]);
+		VectorCopy(fd->vieworg, cascadeParms.pvsOrigin);
+		cascadeParms.isShadowMap = qtrue;
+		cascadeParms.portalView = PV_NONE;
+		cascadeParms.stereoFrame = STEREO_CENTER;
+		cascadeParms.zFar = orthoZFar;
+		cascadeParms.frameSceneNum = tr.frameSceneNum;
+		cascadeParms.frameCount = tr.frameCount;
+
+		R_BuildOrthoFrustum(&cascadeParms, -radius, radius, -radius, radius);
+		R_BuildOrthoMatrixVulkan(-radius, radius, -radius, radius, orthoZNear, orthoZFar,
+								 cascadeParms.projectionMatrix);
+
+		tr.viewCount++;
+		tr.viewParms = cascadeParms;
+		R_RotateForViewer();
+		cascadeParms.world = tr.viewParms.world;
+
+		Com_Memcpy(tr.refdef.sunShadowProj[c], cascadeParms.projectionMatrix, sizeof(float) * 16);
+		tr.refdef.sunShadowWorld[c] = cascadeParms.world;
+
+		Com_Memcpy(flippedProj, cascadeParms.projectionMatrix, sizeof(flippedProj));
+		flippedProj[5] = -flippedProj[5];
+		myGlMultMatrix(cascadeParms.world.modelMatrix, flippedProj, tr.refdef.sunShadowMvp[c]);
+
+		firstSurf = tr.refdef.numDrawSurfs;
+		R_AddWorldSurfaces();
+		R_AddEntitySurfaces();
+		numSurfs = tr.refdef.numDrawSurfs - firstSurf;
+		if (numSurfs > 0) {
+			R_RadixSort(tr.refdef.drawSurfs + firstSurf, numSurfs);
+		}
+		tr.refdef.firstSunShadowSurf[c] = firstSurf;
+		tr.refdef.numSunShadowSurfs[c] = numSurfs;
+
+		splitNear = splitFar;
+	}
+
+	VectorCopy(tr.refdef.sunDir, tr.lastCascadeSunDirection);
+	Com_Memcpy(tr.lastCascadeSunMvp, tr.refdef.sunShadowMvp[MAX_SHADOW_CASCADES - 1], sizeof(tr.lastCascadeSunMvp));
+	tr.refdef.sunShadowsActive = qtrue;
+}
+
+void R_CollectPshadows(const refdef_t *fd) {
+	int i, j;
+	float maxDistSq;
+
+	tr.refdef.numPshadows = 0;
+
+	if (r_shadows->integer != 4 || !vk.fboActive || !tr.world || (fd->rdflags & RDF_NOWORLDMODEL) ||
+		r_pshadowDist->value <= 0.0f) {
+		return;
+	}
+
+	maxDistSq = r_pshadowDist->value * r_pshadowDist->value;
+
+	for (i = 0; i < tr.refdef.num_entities; i++) {
+		const trRefEntity_t *ent = &tr.refdef.entities[i];
+		vec3_t mins, maxs, lightDir, ambient, directed, refUp;
+		float radius, distSq, lightDist;
+		pshadow_t ps;
+		int insertPos;
+
+		if (ent->e.reType != RT_MODEL || (ent->e.renderfx & (RF_FIRST_PERSON | RF_NOSHADOW))) {
+			continue;
+		}
+		if (!ent->e.hModel) {
+			continue;
+		}
+
+		distSq = DistanceSquared(fd->vieworg, ent->e.origin);
+		if (distSq > maxDistSq) {
+			continue;
+		}
+
+		R_ModelBounds(ent->e.hModel, mins, maxs);
+		radius = RadiusFromBounds(mins, maxs);
+		if (radius < 1.0f) {
+			continue;
+		}
+
+		VectorClear(ambient);
+		VectorClear(directed);
+		VectorSet(lightDir, 0.0f, 0.0f, 1.0f);
+		R_LightForPoint((float *)ent->e.origin, ambient, directed, lightDir);
+		if (VectorNormalize(lightDir) < 0.1f || lightDir[2] < 0.25f) {
+			VectorSet(lightDir, 0.15f, 0.15f, 1.0f);
+			VectorNormalize(lightDir);
+		}
+
+		Com_Memset(&ps, 0, sizeof(ps));
+		ps.sort = distSq;
+		ps.numEntities = 1;
+		ps.entityNums[0] = i;
+		VectorCopy(ent->e.origin, ps.entityOrigins[0]);
+		ps.entityRadiuses[0] = radius;
+		ps.viewRadius = radius * 1.15f;
+		ps.lightRadius = MAX(radius * 2.5f, 64.0f);
+
+		lightDist = MAX(radius * 2.0f, 48.0f);
+		VectorCopy(ent->e.origin, ps.viewOrigin);
+		VectorMA(ent->e.origin, lightDist, lightDir, ps.lightOrigin);
+
+		VectorNegate(lightDir, ps.lightViewAxis[0]);
+		if (fabsf(ps.lightViewAxis[0][2]) > 0.9f) {
+			VectorSet(refUp, 1.0f, 0.0f, 0.0f);
+		} else {
+			VectorSet(refUp, 0.0f, 0.0f, 1.0f);
+		}
+		CrossProduct(refUp, ps.lightViewAxis[0], ps.lightViewAxis[1]);
+		VectorNormalize(ps.lightViewAxis[1]);
+		CrossProduct(ps.lightViewAxis[0], ps.lightViewAxis[1], ps.lightViewAxis[2]);
+		VectorNormalize(ps.lightViewAxis[2]);
+
+		// Keep up to MAX_DRAWN_PSHADOWS closest entities
+		insertPos = tr.refdef.numPshadows;
+		for (j = 0; j < tr.refdef.numPshadows; j++) {
+			if (ps.sort < tr.refdef.pshadows[j].sort) {
+				insertPos = j;
+				break;
+			}
+		}
+		if (insertPos >= MAX_DRAWN_PSHADOWS) {
+			continue;
+		}
+		if (tr.refdef.numPshadows < MAX_DRAWN_PSHADOWS) {
+			tr.refdef.numPshadows++;
+		}
+		for (j = tr.refdef.numPshadows - 1; j > insertPos; j--) {
+			tr.refdef.pshadows[j] = tr.refdef.pshadows[j - 1];
+		}
+		tr.refdef.pshadows[insertPos] = ps;
+	}
 }

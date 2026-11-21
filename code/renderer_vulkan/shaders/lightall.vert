@@ -5,7 +5,7 @@ layout(push_constant) uniform Transform {
 	mat4 mvp;
 };
 
-// Must stay byte-for-byte identical to vkUniform_t (208 bytes)
+// Must stay byte-for-byte identical to vkUniform_t (256 bytes)
 layout(set = 0, binding = 0) uniform UBO {
 	vec4 eyePos;
 	vec4 lightPos;
@@ -20,6 +20,9 @@ layout(set = 0, binding = 0) uniform UBO {
 	vec4 directedLight;
 	vec4 ambientLight;
 	vec4 lightDir;
+	vec4 sunDir;
+	vec4 sunColor;
+	vec4 screenInfo;
 };
 
 layout(location = 0) in vec3 in_position;

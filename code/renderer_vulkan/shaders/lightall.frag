@@ -1,6 +1,6 @@
 #version 450
 
-// Must stay byte-for-byte identical to vkUniform_t (208 bytes)
+// Must stay byte-for-byte identical to vkUniform_t (256 bytes)
 layout(set = 0, binding = 0) uniform UBO {
 	vec4 eyePos;
 	vec4 lightPos;
@@ -15,6 +15,9 @@ layout(set = 0, binding = 0) uniform UBO {
 	vec4 directedLight; // xyz = entity directed light, w = deluxeSpecular
 	vec4 ambientLight;  // xyz = entity ambient light, w = parallaxMapOffset
 	vec4 lightDir;      // xyz = entity light direction, w = glossType + parallaxShadows*8
+	vec4 sunDir;        // xyz = sun direction (object space), w = sunlightMode
+	vec4 sunColor;      // rgb = sun color, a = sunShadowScale
+	vec4 screenInfo;    // xy = 1/renderWidth, 1/renderHeight, z = sunShadowsActive, w = r_pbr
 };
 
 layout(set = 1, binding = 0) uniform sampler2D diffuseMap;
@@ -54,6 +57,7 @@ const int FLAG_NORMALMAP   = 8;
 const int FLAG_PARALLAXMAP = 16;
 const int FLAG_DELUXEMAP   = 32;
 const int FLAG_SPECULARMAP = 64;
+const int FLAG_SHADOWMAP   = 128;
 
 vec2 ParallaxRayMarch(vec2 uv, vec3 viewTS, float depthScale, float heightBias) {
 	const int linearSteps = 8;
@@ -244,7 +248,35 @@ void main() {
 	}
 
 	// Keep shadowMap referenced so layout binding remains active across Phase 2/3 transitions
-	base.rgb *= texture(shadowMap, vec2(0.5)).r * 0.0 + 1.0;
+	if ((lightall_flags & FLAG_SHADOWMAP) != 0 && screenInfo.z > 0.5) {
+		float shadowVal = texture(shadowMap, gl_FragCoord.xy * screenInfo.xy).r;
+		vec3 Lsun = length(sunDir.xyz) > 1e-4 ? normalize(sunDir.xyz) : vec3(0.0, 0.0, 1.0);
+		float sunNL = max(dot(worldN, Lsun), 0.0);
+		int sunMode = int(sunDir.w + 0.5);
+
+		if (sunMode == 1) {
+			float sunFacing = smoothstep(0.0, 0.15, max(dot(N, Lsun), 0.0));
+			float litFactor = mix(1.0 - clamp(sunColor.a, 0.0, 0.9), 1.0, shadowVal * sunFacing);
+			base.rgb *= litFactor;
+		} else if (sunMode >= 2) {
+			float shadowFloor = mix(1.0 - clamp(sunColor.a * 0.65, 0.0, 0.75), 1.0, shadowVal);
+			vec3 sunSpec = vec3(0.0);
+			if ((lightall_flags & FLAG_SPECULARMAP) != 0 && sunNL > 0.0) {
+				vec4 specSample = texture(specularMap, tc) * specularScale;
+				float roughness = clamp(1.0 - clamp(specSample.a, 0.05, 0.99), 0.04, 1.0);
+				float a = roughness * roughness;
+				float a2 = a * a;
+				vec3 Hsun = length(Lsun + V) > 1e-5 ? normalize(Lsun + V) : worldN;
+				float NHsun = max(dot(worldN, Hsun), 0.0);
+				float LHsun = max(dot(Lsun, Hsun), 0.0);
+				float denomS = NHsun * NHsun * (a2 - 1.0) + 1.0;
+				float Dsun = a2 / (3.14159265 * denomS * denomS + 1e-5);
+				vec3 Fsun = specSample.rgb + (1.0 - specSample.rgb) * pow(1.0 - LHsun, 5.0);
+				sunSpec = min(Fsun * (Dsun * 0.25), vec3(2.0));
+			}
+			base.rgb = base.rgb * shadowFloor + (diffuse.rgb + sunSpec) * sunColor.rgb * (sunNL * shadowVal * 0.5);
+		}
+	}
 
 #ifdef USE_FOG
 	vec4 fog = texture(fogMap, frag_fog_coord);

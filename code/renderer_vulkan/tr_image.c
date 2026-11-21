@@ -2180,6 +2180,10 @@ static void R_CreateBuiltinImages(void) {
 	Com_Memset(data, 255, sizeof(data));
 	tr.whiteImage = R_CreateImage2("*white", NULL, (byte *)data, 8, 8, IMGFLAG_NONE);
 
+	tr.screenShadowImage = R_CreateImage2("*screenShadow", NULL, (byte *)data, 8, 8,
+										  IMGFLAG_CLAMPTOEDGE | IMGFLAG_NOLIGHTSCALE);
+	vk_sync_screen_shadow_image();
+
 	// with overbright bits active, we need an image which is some fraction of full color,
 	// for default lightmaps, etc
 	for (x = 0; x < DEFAULT_SIZE; x++) {

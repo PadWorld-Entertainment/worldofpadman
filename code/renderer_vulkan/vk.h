@@ -29,13 +29,16 @@
 
 #define VK_NUM_BLOOM_PASSES 4
 
+#define MAX_SHADOW_CASCADES 4
+#define MAX_DRAWN_PSHADOWS 16
+
 #ifndef _DEBUG
 #define USE_DEDICATED_ALLOCATION
 #endif
 // #define MIN_IMAGE_ALIGN (128*1024)
 #define MAX_ATTACHMENTS_IN_POOL                                                                                        \
-	(8 + VK_NUM_BLOOM_PASSES * 2) // depth + msaa + msaa-resolve + depth-resolve + screenmap.msaa + screenmap.resolve +
-								  // screenmap.depth + bloom_extract + blur pairs
+	(36 + VK_NUM_BLOOM_PASSES * 2) // depth + msaa + resolve + depth-resolve + screenmap + bloom + sun_shadow[4] +
+								   // screen_shadow[2] + pshadow[16]
 
 #define VK_DESC_STORAGE 0
 #define VK_DESC_UNIFORM 0
@@ -193,6 +196,20 @@ typedef struct VK_Pipeline {
 	VkPipeline handle[RENDER_PASS_COUNT];
 } VK_Pipeline_t;
 
+typedef struct {
+	float sort;
+	int numEntities;
+	int entityNums[8];
+	vec3_t entityOrigins[8];
+	float entityRadiuses[8];
+	float viewRadius;
+	float lightRadius;
+	vec3_t viewOrigin;
+	vec3_t lightOrigin;
+	vec3_t lightViewAxis[3];
+	float mvp[16];
+} pshadow_t;
+
 // this structure must be in sync with shader uniforms!
 typedef struct vkUniform_s {
 	// light/env parameters:
@@ -217,7 +234,11 @@ typedef struct vkUniform_s {
 	vec4_t specularScale;  // rgb = specular / (smoothness, metal), a = gloss
 	vec4_t directedLight;  // xyz = entity directed light (0..1), w = deluxeSpecular
 	vec4_t ambientLight;   // xyz = entity ambient light (0..1), w = parallaxMapOffset
-	vec4_t lightDir;	   // xyz = entity light direction (object space), w = 0
+	vec4_t lightDir;	   // xyz = entity light direction (object space), w = packed glossType/parallaxShadows
+	// sun shadow & screen parameters (appended after first 208 bytes, total 256 bytes):
+	vec4_t sunDir;	   // xyz = sun direction (object space), w = sunlightMode
+	vec4_t sunColor;   // rgb = sun color, a = sunShadowScale
+	vec4_t screenInfo; // xy = 1/renderWidth, 1/renderHeight, z = sunShadowsActive, w = r_pbr
 } vkUniform_t;
 
 #define LIGHTALL_LIGHTMAP (1u << 0)
@@ -294,6 +315,18 @@ void vk_present_frame(void);
 
 void vk_end_render_pass(void);
 void vk_begin_main_render_pass(void);
+void vk_begin_depth_prepass(void);
+void vk_begin_main_load_render_pass(void);
+void vk_begin_sun_shadow_pass(int cascade);
+void vk_begin_pshadow_pass(int index);
+void vk_run_depth_resolve(void);
+void vk_run_shadowmask(const float invViewProj[16], const float sunShadowMvp[MAX_SHADOW_CASCADES][16],
+					   const vec3_t eyePos, float zNear, float zFar);
+void vk_run_shadow_blur(float zNear, float zFar);
+void vk_draw_depth_geometry(qboolean isSunShadow, qboolean isPshadow, qboolean alphaTest, cullType_t cull,
+							int atestFunc, float atestVal, VkDescriptorSet diffuseDesc);
+void vk_draw_pshadow_geometry(int pshadowIdx, const pshadow_t *ps, const float modelMatrix[16]);
+void vk_sync_screen_shadow_image(void);
 
 void vk_bind_pipeline(uint32_t pipeline);
 void vk_bind_index(void);
@@ -351,6 +384,7 @@ typedef struct vk_tess_s {
 	uint32_t vertex_buffer_offset; // VkDeviceSize
 
 	VkDescriptorSet uniform_descriptor;
+	VkDescriptorSet shadow_uniform_descriptor;
 	uint32_t uniform_read_offset;
 	VkDeviceSize buf_offset[10];
 	VkDeviceSize vbo_offset[10];
@@ -404,6 +438,11 @@ typedef struct {
 
 	struct {
 		VkRenderPass main;
+		VkRenderPass main_load;
+		VkRenderPass depth_prepass;
+		VkRenderPass depth_resolve;
+		VkRenderPass sun_shadow;
+		VkRenderPass screen_shadow;
 		VkRenderPass screenmap;
 		VkRenderPass gamma;
 		VkRenderPass capture;
@@ -413,18 +452,26 @@ typedef struct {
 	} render_pass;
 
 	VkDescriptorPool descriptor_pool;
-	VkDescriptorSetLayout set_layout_sampler;  // combined image sampler
-	VkDescriptorSetLayout set_layout_uniform;  // dynamic uniform buffer
-	VkDescriptorSetLayout set_layout_storage;  // feedback buffer
-	VkDescriptorSetLayout set_layout_material; // lightall material textures (bindings 0..6)
+	VkDescriptorSetLayout set_layout_sampler;	 // combined image sampler
+	VkDescriptorSetLayout set_layout_uniform;	 // dynamic uniform buffer
+	VkDescriptorSetLayout set_layout_storage;	 // feedback buffer
+	VkDescriptorSetLayout set_layout_material;	 // lightall material textures (bindings 0..6)
+	VkDescriptorSetLayout set_layout_shadowmask; // sceneDepth + 4 cascade shadow maps
+	VkDescriptorSetLayout set_layout_depthblur;	 // image + depth sampler
 
 	VkPipelineLayout pipeline_layout;			   // default shaders
 	VkPipelineLayout pipeline_layout_storage;	   // flare test shader layout
 	VkPipelineLayout pipeline_layout_post_process; // post-processing
 	VkPipelineLayout pipeline_layout_blend;		   // post-processing
 	VkPipelineLayout pipeline_layout_lightall;	   // lightall & material dlight shaders
+	VkPipelineLayout pipeline_layout_shadowmask;   // shadowmask fullscreen pass
+	VkPipelineLayout pipeline_layout_depthblur;	   // depth-aware blur pass
+	VkPipelineLayout pipeline_layout_pshadow;	   // projected shadow pass
 
 	VkDescriptorSet color_descriptor;
+	VkDescriptorSet shadowmask_descriptor;
+	VkDescriptorSet depth_resolve_descriptor;
+	VkDescriptorSet depthblur_descriptor[2];
 
 	VkImage color_image;
 	VkImageView color_image_view;
@@ -436,6 +483,29 @@ typedef struct {
 
 	VkImage depth_image;
 	VkImageView depth_image_view;
+	VkImageView depth_sampler_view;
+
+	VkImage depth_resolve_image;
+	VkImageView depth_resolve_view;
+
+	VkSampler shadow_sampler;
+
+	struct {
+		VkImage image[MAX_SHADOW_CASCADES];
+		VkImageView view[MAX_SHADOW_CASCADES];
+	} sun_shadow;
+
+	struct {
+		VkImage image[2];
+		VkImageView view[2];
+	} screen_shadow;
+
+	struct {
+		VkImage image[MAX_DRAWN_PSHADOWS];
+		VkImageView view[MAX_DRAWN_PSHADOWS];
+		VkDescriptorSet descriptor[MAX_DRAWN_PSHADOWS];
+		qboolean active;
+	} pshadow;
 
 	VkImage msaa_image;
 	VkImageView msaa_image_view;
@@ -464,6 +534,11 @@ typedef struct {
 		VkFramebuffer bloom_extract;
 		VkFramebuffer main[MAX_SWAPCHAIN_IMAGES];
 		VkFramebuffer gamma[MAX_SWAPCHAIN_IMAGES];
+		VkFramebuffer depth_prepass;
+		VkFramebuffer depth_resolve;
+		VkFramebuffer sun_shadow[MAX_SHADOW_CASCADES];
+		VkFramebuffer screen_shadow[2];
+		VkFramebuffer pshadow[MAX_DRAWN_PSHADOWS];
 		VkFramebuffer screenmap;
 		VkFramebuffer capture;
 	} framebuffers;
@@ -543,6 +618,17 @@ typedef struct {
 
 		VkShaderModule dot_fs;
 		VkShaderModule dot_vs;
+
+		VkShaderModule shadowfill_vs;
+		VkShaderModule shadowfill_fs;
+		VkShaderModule shadowfill_atest_vs;
+		VkShaderModule shadowfill_atest_fs;
+		VkShaderModule depth_resolve_fs;
+		VkShaderModule shadowmask_fs;
+		VkShaderModule depthblur_h_fs;
+		VkShaderModule depthblur_v_fs;
+		VkShaderModule pshadow_vs;
+		VkShaderModule pshadow_fs;
 	} modules;
 
 	VkPipelineCache pipelineCache;
@@ -605,6 +691,13 @@ typedef struct {
 	VkPipeline blur_pipeline[VK_NUM_BLOOM_PASSES * 2]; // horizontal & vertical pairs
 	VkPipeline bloom_blend_pipeline;
 
+	VkPipeline shadowfill_pipelines[3][4];	  // [cull][0=opaque, 1=GT0, 2=LT80, 3=GE80]
+	VkPipeline depth_prepass_pipelines[3][4]; // [cull][0=opaque, 1=GT0, 2=LT80, 3=GE80]
+	VkPipeline depth_resolve_pipeline;
+	VkPipeline shadowmask_pipelines[3]; // [shadowFilter 0/1/2]
+	VkPipeline depthblur_pipelines[2];	// [0: horizontal, 1: vertical]
+	VkPipeline pshadow_pipeline;
+
 	uint32_t frame_count;
 	qboolean active;
 	qboolean fillModeNonSolid;
@@ -614,6 +707,7 @@ typedef struct {
 	qboolean dedicatedAllocation;
 	qboolean debugMarkers;
 	qboolean textureCompressionBC;
+	qboolean depthClamp;
 
 	VkColorComponentFlags color_write_mask;
 
@@ -623,7 +717,9 @@ typedef struct {
 	VkFormat color_format;
 	VkFormat capture_format;
 	VkFormat depth_format;
+	VkFormat shadow_depth_format;
 	VkFormat bloom_format;
+	uint32_t shadow_map_size;
 
 	VkImageLayout initSwapchainLayout;
 
@@ -700,6 +796,7 @@ typedef struct {
 	const image_t *specular;
 	const image_t *fog;
 	const image_t *shadow;
+	VkImageView shadow_view;
 	VkDescriptorSet descriptor;
 } vk_material_set_t;
 

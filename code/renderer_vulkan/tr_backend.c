@@ -148,7 +148,7 @@ Any mirrored or portaled views have already been drawn, so prepare
 to actually render the visible surfaces for this view
 =================
 */
-static void RB_BeginDrawingView(void) {
+static void RB_BeginDrawingView(qboolean clearDepth) {
 
 	// sync with gl if needed
 	if (r_finish->integer == 1 && !glState.finishCalled) {
@@ -167,7 +167,9 @@ static void RB_BeginDrawingView(void) {
 	//
 	SetViewportAndScissor();
 
-	vk_clear_depth(qtrue);
+	if (clearDepth) {
+		vk_clear_depth(qtrue);
+	}
 
 	if (backEnd.refdef.rdflags & RDF_HYPERSPACE) {
 		RB_Hyperspace();
@@ -748,6 +750,358 @@ static void RB_DebugGraphics(void) {
 	ri.CM_DrawDebugSurface(RB_DebugPolygon);
 }
 
+static qboolean rb_depthIsSunShadow = qfalse;
+static qboolean rb_depthIsPshadow = qfalse;
+static int rb_activePshadowIdx = 0;
+static const pshadow_t *rb_activePshadow = NULL;
+
+static qboolean R_InvertMatrix4(const float m[16], float invOut[16]) {
+	float inv[16];
+	float det;
+	int i;
+
+	inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] +
+			 m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+	inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] -
+			 m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+	inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] +
+			 m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+	inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] -
+			  m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+
+	inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] -
+			 m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+	inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] +
+			 m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+	inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] -
+			 m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+	inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] +
+			  m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+
+	inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] +
+			 m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+	inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] -
+			 m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+	inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] +
+			  m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+	inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] -
+			  m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+
+	inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] -
+			 m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+	inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] +
+			 m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+	inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] -
+			  m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+	inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] +
+			  m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+
+	det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+	if (fabsf(det) < 1e-12f) {
+		Com_Memset(invOut, 0, sizeof(float) * 16);
+		invOut[0] = invOut[5] = invOut[10] = invOut[15] = 1.0f;
+		return qfalse;
+	}
+
+	det = 1.0f / det;
+	for (i = 0; i < 16; i++) {
+		invOut[i] = inv[i] * det;
+	}
+	return qtrue;
+}
+
+static void RB_StageIteratorDepth(void) {
+	const shaderStage_t *pStage =
+		(tess.shader && tess.shader->numUnfoggedPasses > 0) ? tess.xstages[0] : NULL;
+	unsigned atestBits = pStage ? (pStage->stateBits & GLS_ATEST_BITS) : 0;
+	int atestFunc = 0;
+	float atestVal = 0.0f;
+	VkDescriptorSet diffuseDesc = VK_NULL_HANDLE;
+	cullType_t cull;
+
+	if (tess.vboIndex != 0) {
+		VBO_PrepareQueues();
+		tess.vboStage = 0;
+	} else {
+		RB_DeformTessGeometry();
+	}
+
+	if (atestBits != 0 && pStage != NULL) {
+		image_t *img;
+		switch (atestBits) {
+		case GLS_ATEST_GT_0:
+			atestFunc = 1;
+			atestVal = 0.0f;
+			break;
+		case GLS_ATEST_LT_80:
+			atestFunc = 2;
+			atestVal = 0.5f;
+			break;
+		case GLS_ATEST_GE_80:
+			atestFunc = 3;
+			atestVal = 0.5f;
+			break;
+		default:
+			atestFunc = 0;
+			break;
+		}
+		if (atestFunc != 0) {
+			if (!tess.vboIndex) {
+				R_ComputeTexCoords(0, &pStage->bundle[0]);
+			}
+			img = R_GetAnimatedImage(&pStage->bundle[0]);
+			diffuseDesc = (img && img->descriptor) ? img->descriptor : tr.whiteImage->descriptor;
+		}
+	}
+
+	vk_bind_index();
+	vk_bind_geometry(atestFunc ? (TESS_XYZ | TESS_ST0) : TESS_XYZ);
+
+	cull = tess.shader->cullType;
+	if (backEnd.viewParms.portalView == PV_MIRROR) {
+		if (cull == CT_FRONT_SIDED) {
+			cull = CT_BACK_SIDED;
+		} else if (cull == CT_BACK_SIDED) {
+			cull = CT_FRONT_SIDED;
+		}
+	}
+
+	vk_draw_depth_geometry(rb_depthIsSunShadow, rb_depthIsPshadow, (atestFunc != 0), cull, atestFunc, atestVal,
+						   diffuseDesc);
+}
+
+static void RB_StageIteratorPshadow(void) {
+	if (rb_activePshadow == NULL) {
+		return;
+	}
+
+	if (tess.vboIndex != 0) {
+		VBO_PrepareQueues();
+		tess.vboStage = 0;
+	} else {
+		RB_DeformTessGeometry();
+	}
+
+	vk_bind_index();
+	vk_bind_geometry(TESS_XYZ | TESS_NNN);
+	vk_draw_pshadow_geometry(rb_activePshadowIdx, rb_activePshadow, NULL);
+}
+
+static qboolean RB_ShouldDrawDepthShader(const shader_t *shader) {
+	const shaderStage_t *pStage;
+	if (!shader || shader->isSky || shader->polygonOffset || (shader->surfaceFlags & SURF_NOIMPACT)) {
+		return qfalse;
+	}
+	if (shader->numUnfoggedPasses <= 0 || shader->stages[0] == NULL) {
+		return qfalse;
+	}
+	pStage = shader->stages[0];
+	if ((pStage->stateBits & GLS_DEPTHMASK_TRUE) == 0) {
+		return qfalse;
+	}
+	if (shader->sort > SS_OPAQUE && (pStage->stateBits & GLS_ATEST_BITS) == 0) {
+		return qfalse;
+	}
+	return qtrue;
+}
+
+static void RB_RenderDepthSurfList(drawSurf_t *drawSurfs, int numDrawSurfs, qboolean isSunShadow, qboolean isPshadow,
+								   int filterEntityNum) {
+	shader_t *shader, *oldShader = NULL;
+	int fogNum, entityNum, oldEntityNum = -1, dlighted, i;
+	drawSurf_t *drawSurf;
+	unsigned int oldSort = UINT_MAX;
+	double originalTime = backEnd.refdef.floatTime;
+
+	if (numDrawSurfs <= 0 || drawSurfs == NULL) {
+		return;
+	}
+
+	rb_depthIsSunShadow = isSunShadow;
+	rb_depthIsPshadow = isPshadow;
+	RB_SetStageIteratorOverride(RB_StageIteratorDepth);
+
+	backEnd.currentEntity = &tr.worldEntity;
+	Com_Memcpy(vk_world.modelview_transform, backEnd.viewParms.world.modelMatrix, 64);
+	tess.depthRange = DEPTH_RANGE_NORMAL;
+
+	for (i = 0, drawSurf = drawSurfs; i < numDrawSurfs; i++, drawSurf++) {
+		R_DecomposeSort(drawSurf->sort, &entityNum, &shader, &fogNum, &dlighted);
+
+		if (filterEntityNum >= 0 && entityNum != filterEntityNum) {
+			continue;
+		}
+		if (entityNum != REFENTITYNUM_WORLD &&
+			(backEnd.refdef.entities[entityNum].e.renderfx & (RF_DEPTHHACK | RF_NOSHADOW))) {
+			continue;
+		}
+		if (!RB_ShouldDrawDepthShader(shader)) {
+			continue;
+		}
+
+		if (drawSurf->sort == oldSort) {
+			rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
+			continue;
+		}
+
+		if (((oldSort ^ drawSurf->sort) & ~QSORT_REFENTITYNUM_MASK) || !shader->entityMergable) {
+			RB_EndSurface();
+			RB_BeginSurface(shader, fogNum);
+			oldShader = shader;
+		}
+
+		oldSort = drawSurf->sort;
+
+		if (entityNum != oldEntityNum) {
+			if (entityNum != REFENTITYNUM_WORLD) {
+				backEnd.currentEntity = &backEnd.refdef.entities[entityNum];
+				backEnd.refdef.floatTime = originalTime - backEnd.currentEntity->e.shaderTime;
+				R_RotateForEntity(backEnd.currentEntity, &backEnd.viewParms, &backEnd.or);
+			} else {
+				backEnd.currentEntity = &tr.worldEntity;
+				backEnd.refdef.floatTime = originalTime;
+				backEnd.or = backEnd.viewParms.world;
+			}
+			tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
+			Com_Memcpy(vk_world.modelview_transform, backEnd.or.modelMatrix, 64);
+			tess.depthRange = DEPTH_RANGE_NORMAL;
+			oldEntityNum = entityNum;
+		}
+
+		rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
+	}
+
+	if (oldShader != NULL) {
+		RB_EndSurface();
+	}
+
+	RB_SetStageIteratorOverride(NULL);
+	rb_depthIsSunShadow = qfalse;
+	rb_depthIsPshadow = qfalse;
+
+	backEnd.refdef.floatTime = originalTime;
+	backEnd.currentEntity = &tr.worldEntity;
+	backEnd.or = backEnd.viewParms.world;
+	Com_Memcpy(vk_world.modelview_transform, backEnd.viewParms.world.modelMatrix, 64);
+	tess.depthRange = DEPTH_RANGE_NORMAL;
+}
+
+static void RB_BuildPshadowView(const pshadow_t *ps, viewParms_t *outParms) {
+	float left = -ps->viewRadius;
+	float right = ps->viewRadius;
+	float bottom = -ps->viewRadius;
+	float top = ps->viewRadius;
+	float zNear = 1.0f;
+	float zFar = ps->lightRadius * 2.0f + 128.0f;
+	float viewerMatrix[16];
+	static const float flip[16] = {0, 0, -1, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1};
+
+	Com_Memset(outParms, 0, sizeof(*outParms));
+	VectorCopy(ps->lightOrigin, outParms->or.origin);
+	VectorCopy(ps->lightViewAxis[0], outParms->or.axis[0]);
+	VectorCopy(ps->lightViewAxis[1], outParms->or.axis[1]);
+	VectorCopy(ps->lightViewAxis[2], outParms->or.axis[2]);
+	outParms->isShadowMap = qtrue;
+	outParms->portalView = PV_NONE;
+	outParms->zFar = zFar;
+
+	viewerMatrix[0] = outParms->or.axis[0][0];
+	viewerMatrix[4] = outParms->or.axis[0][1];
+	viewerMatrix[8] = outParms->or.axis[0][2];
+	viewerMatrix[12] = -outParms->or.origin[0] * viewerMatrix[0] - outParms->or.origin[1] * viewerMatrix[4] -
+					   outParms->or.origin[2] * viewerMatrix[8];
+
+	viewerMatrix[1] = outParms->or.axis[1][0];
+	viewerMatrix[5] = outParms->or.axis[1][1];
+	viewerMatrix[9] = outParms->or.axis[1][2];
+	viewerMatrix[13] = -outParms->or.origin[0] * viewerMatrix[1] - outParms->or.origin[1] * viewerMatrix[5] -
+					   outParms->or.origin[2] * viewerMatrix[9];
+
+	viewerMatrix[2] = outParms->or.axis[2][0];
+	viewerMatrix[6] = outParms->or.axis[2][1];
+	viewerMatrix[10] = outParms->or.axis[2][2];
+	viewerMatrix[14] = -outParms->or.origin[0] * viewerMatrix[2] - outParms->or.origin[1] * viewerMatrix[6] -
+					   outParms->or.origin[2] * viewerMatrix[10];
+
+	viewerMatrix[3] = 0.0f;
+	viewerMatrix[7] = 0.0f;
+	viewerMatrix[11] = 0.0f;
+	viewerMatrix[15] = 1.0f;
+
+	VectorCopy(outParms->or.origin, outParms->world.origin);
+	outParms->world.axis[0][0] = outParms->world.axis[1][1] = outParms->world.axis[2][2] = 1.0f;
+	VectorCopy(outParms->or.origin, outParms->world.viewOrigin);
+	myGlMultMatrix(viewerMatrix, flip, outParms->world.modelMatrix);
+
+	Com_Memset(outParms->projectionMatrix, 0, sizeof(outParms->projectionMatrix));
+	outParms->projectionMatrix[0] = 2.0f / (right - left);
+	outParms->projectionMatrix[5] = 2.0f / (top - bottom);
+	outParms->projectionMatrix[10] = -1.0f / (zFar - zNear);
+	outParms->projectionMatrix[12] = -(right + left) / (right - left);
+	outParms->projectionMatrix[13] = -(top + bottom) / (top - bottom);
+	outParms->projectionMatrix[14] = -zNear / (zFar - zNear);
+	outParms->projectionMatrix[15] = 1.0f;
+}
+
+static void RB_RenderPshadowProjections(drawSurf_t *drawSurfs, int numDrawSurfs) {
+	int p, i;
+	double originalTime = backEnd.refdef.floatTime;
+
+	if (backEnd.refdef.numPshadows <= 0 || numDrawSurfs <= 0 || drawSurfs == NULL) {
+		return;
+	}
+
+	SetViewportAndScissor();
+	backEnd.currentEntity = &tr.worldEntity;
+	backEnd.or = backEnd.viewParms.world;
+	Com_Memcpy(vk_world.modelview_transform, backEnd.viewParms.world.modelMatrix, 64);
+	tess.depthRange = DEPTH_RANGE_NORMAL;
+
+	RB_SetStageIteratorOverride(RB_StageIteratorPshadow);
+
+	for (p = 0; p < backEnd.refdef.numPshadows; p++) {
+		shader_t *shader, *oldShader = NULL;
+		unsigned int oldSort = UINT_MAX;
+		int fogNum, entityNum, dlighted;
+
+		rb_activePshadowIdx = p;
+		rb_activePshadow = &backEnd.refdef.pshadows[p];
+
+		for (i = 0; i < numDrawSurfs; i++) {
+			drawSurf_t *drawSurf = &drawSurfs[i];
+			R_DecomposeSort(drawSurf->sort, &entityNum, &shader, &fogNum, &dlighted);
+
+			if (entityNum != REFENTITYNUM_WORLD) {
+				continue;
+			}
+			if (shader->sort > SS_OPAQUE || !RB_ShouldDrawDepthShader(shader)) {
+				continue;
+			}
+
+			if (drawSurf->sort == oldSort) {
+				rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
+				continue;
+			}
+
+			if ((oldSort ^ drawSurf->sort) & ~QSORT_REFENTITYNUM_MASK) {
+				RB_EndSurface();
+				RB_BeginSurface(shader, fogNum);
+				oldShader = shader;
+			}
+			oldSort = drawSurf->sort;
+			rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
+		}
+
+		if (oldShader != NULL) {
+			RB_EndSurface();
+		}
+	}
+
+	RB_SetStageIteratorOverride(NULL);
+	rb_activePshadow = NULL;
+	backEnd.refdef.floatTime = originalTime;
+}
+
 /*
 =============
 RB_DrawSurfs
@@ -755,6 +1109,7 @@ RB_DrawSurfs
 */
 static const void *RB_DrawSurfs(const void *data) {
 	const drawSurfsCommand_t *cmd;
+	qboolean useDepthPrepass;
 
 	// finish any 2D drawing if needed
 	RB_EndSurface();
@@ -763,15 +1118,90 @@ static const void *RB_DrawSurfs(const void *data) {
 
 	backEnd.refdef = cmd->refdef;
 	backEnd.viewParms = cmd->viewParms;
+	backEnd.sunShadowsActive = qfalse;
 
 #ifdef USE_VBO
 	VBO_UnBind();
 #endif
 
-	// clear the z buffer, set the modelview, etc
-	RB_BeginDrawingView();
+	useDepthPrepass = (vk.fboActive && vk.renderPassIndex != RENDER_PASS_SCREENMAP &&
+					   !(cmd->refdef.rdflags & RDF_NOWORLDMODEL) && cmd->numDrawSurfs > 0 &&
+					   (r_depthPrepass->integer || cmd->refdef.sunShadowsActive || cmd->refdef.numPshadows > 0))
+						  ? qtrue
+						  : qfalse;
+
+	if (useDepthPrepass) {
+		viewParms_t savedViewParms = backEnd.viewParms;
+
+		vk_end_render_pass();
+
+		// 1. Depth prepass for scene depth buffer
+		vk_begin_depth_prepass();
+		RB_RenderDepthSurfList(cmd->drawSurfs, cmd->numDrawSurfs, qfalse, qfalse, -1);
+		vk_end_render_pass();
+
+		// 2. Cascaded sun shadow maps + screen-space shadowmask (+ optional depth-aware blur)
+		if (cmd->refdef.sunShadowsActive) {
+			float proj[16], viewProj[16], invViewProj[16];
+			int c;
+
+			vk_run_depth_resolve();
+
+			for (c = 0; c < MAX_SHADOW_CASCADES; c++) {
+				backEnd.viewParms = savedViewParms;
+				backEnd.viewParms.world = backEnd.refdef.sunShadowWorld[c];
+				Com_Memcpy(backEnd.viewParms.projectionMatrix, backEnd.refdef.sunShadowProj[c], sizeof(proj));
+				backEnd.viewParms.isShadowMap = qtrue;
+				backEnd.viewParms.portalView = PV_NONE;
+
+				vk_begin_sun_shadow_pass(c);
+				RB_RenderDepthSurfList(backEnd.refdef.drawSurfs + backEnd.refdef.firstSunShadowSurf[c],
+									   backEnd.refdef.numSunShadowSurfs[c], qtrue, qfalse, -1);
+				vk_end_render_pass();
+			}
+
+			backEnd.viewParms = savedViewParms;
+
+			Com_Memcpy(proj, backEnd.viewParms.projectionMatrix, sizeof(proj));
+			proj[5] = -proj[5];
+			myGlMultMatrix(backEnd.viewParms.world.modelMatrix, proj, viewProj);
+			R_InvertMatrix4(viewProj, invViewProj);
+
+			vk_run_shadowmask(invViewProj, backEnd.refdef.sunShadowMvp, backEnd.viewParms.or.origin, r_znear->value,
+							  backEnd.viewParms.zFar);
+			if (r_shadowBlur->integer) {
+				vk_run_shadow_blur(r_znear->value, backEnd.viewParms.zFar);
+			}
+			backEnd.sunShadowsActive = qtrue;
+		}
+
+		// 3. Entity projected shadow depth maps
+		if (cmd->refdef.numPshadows > 0) {
+			int p;
+			for (p = 0; p < cmd->refdef.numPshadows; p++) {
+				viewParms_t psParms;
+				RB_BuildPshadowView(&cmd->refdef.pshadows[p], &psParms);
+				backEnd.viewParms = psParms;
+				vk_begin_pshadow_pass(p);
+				RB_RenderDepthSurfList(cmd->drawSurfs, cmd->numDrawSurfs, qfalse, qtrue,
+									   cmd->refdef.pshadows[p].entityNums[0]);
+				vk_end_render_pass();
+			}
+			backEnd.viewParms = savedViewParms;
+		}
+
+		vk_begin_main_load_render_pass();
+		RB_BeginDrawingView(qfalse);
+	} else {
+		// clear the z buffer, set the modelview, etc
+		RB_BeginDrawingView(qtrue);
+	}
 
 	RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+
+	if (useDepthPrepass && cmd->refdef.numPshadows > 0) {
+		RB_RenderPshadowProjections(cmd->drawSurfs, cmd->numDrawSurfs);
+	}
 
 #ifdef USE_VBO
 	VBO_UnBind();
@@ -803,6 +1233,7 @@ static const void *RB_DrawSurfs(const void *data) {
 		backEnd.screenMapDone = qtrue;
 	}
 
+	backEnd.sunShadowsActive = qfalse;
 	// TODO Maybe check for rdf_noworld stuff but q3mme has full 3d ui
 	backEnd.doneSurfaces = qtrue; // for bloom
 
