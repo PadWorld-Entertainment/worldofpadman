@@ -21,7 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "tr_shared.h"
-#include "../qcommon/q_shared.h"
+#include "tr_common.h"
 
 /*
 ==================
@@ -45,4 +45,69 @@ void R_ScreenshotFilename(int lastNumber, char *fileName, int size, const char *
 	d = lastNumber;
 
 	Com_sprintf(fileName, size, "screenshots/shot%i%i%i%i%s", a, b, c, d, ext);
+}
+
+qboolean R_ParseShaderSun(const char *keyword, const char **text, shaderSun_t *sun) {
+	shaderSun_t parsed = {0};
+	float values[8];
+	int count = 0;
+	qboolean valid = qtrue;
+	vec3_t angles;
+
+	if (!Q_stricmp(keyword, "q3map_sun")) {
+		parsed.type = SHADER_SUN;
+	} else if (!Q_stricmp(keyword, "q3map_sunExt")) {
+		parsed.type = SHADER_SUN_EXT;
+	} else if (!Q_stricmp(keyword, "q3gl2_sun")) {
+		parsed.type = SHADER_SUN_GL2;
+	} else {
+		return qfalse;
+	}
+
+	while (1) {
+		const char *next = *text;
+		const char *token = COM_ParseExt(&next, qfalse);
+		char *end;
+
+		if (!strcmp(token, "{") || !strcmp(token, "}")) {
+			break;
+		}
+		*text = next;
+		if (!token[0]) {
+			break;
+		}
+		if (count < ARRAY_LEN(values)) {
+			float value = strtof(token, &end);
+
+			if (*end || !isfinite(value)) {
+				valid = valid && count >= 6;
+				value = 0.0f;
+			}
+			values[count++] = value;
+		}
+	}
+
+	if (valid && count >= 6 && parsed.type >= sun->type) {
+		VectorSet(parsed.light, values[0], values[1], values[2]);
+		VectorNormalize(parsed.light);
+		VectorScale(parsed.light, values[3], parsed.light);
+		VectorSet(angles, -values[5], values[4], 0);
+		AngleVectors(angles, parsed.direction, NULL, NULL);
+
+		if (parsed.type == SHADER_SUN_GL2 && count > 6) {
+			// Older materials include mapLightScale before sunShadowScale.
+			parsed.shadowScale = values[count - 1];
+			parsed.hasShadowScale = qtrue;
+		}
+		*sun = parsed;
+	}
+
+	return qtrue;
+}
+
+void R_SetMapSunDirection(const shaderSun_t *sun) {
+	// Use a local cvar so cgame can read the direction without changing the VM API.
+	ri.Cvar_Get("r_mapSunDirection", "", CVAR_ROM | CVAR_PROTECTED);
+	ri.Cvar_Set("r_mapSunDirection",
+				sun ? va("%.9f %.9f %.9f", sun->direction[0], sun->direction[1], sun->direction[2]) : "");
 }

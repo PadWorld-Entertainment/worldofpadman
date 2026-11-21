@@ -1179,35 +1179,8 @@ qboolean ParseShader(const char **text) {
 		else if (!Q_stricmpn(token, "qer", 3)) {
 			SkipRestOfLine(text);
 			continue;
-		}
-		// sun parms
-		else if (!Q_stricmp(token, "q3map_sun")) {
-			float a, b;
-
-			token = COM_ParseExt(text, qfalse);
-			tr.sunLight[0] = atof(token);
-			token = COM_ParseExt(text, qfalse);
-			tr.sunLight[1] = atof(token);
-			token = COM_ParseExt(text, qfalse);
-			tr.sunLight[2] = atof(token);
-
-			VectorNormalize(tr.sunLight);
-
-			token = COM_ParseExt(text, qfalse);
-			a = atof(token);
-			VectorScale(tr.sunLight, a, tr.sunLight);
-
-			token = COM_ParseExt(text, qfalse);
-			a = atof(token);
-			a = a / 180 * M_PI;
-
-			token = COM_ParseExt(text, qfalse);
-			b = atof(token);
-			b = b / 180 * M_PI;
-
-			tr.sunDirection[0] = cos(a) * cos(b);
-			tr.sunDirection[1] = sin(a) * cos(b);
-			tr.sunDirection[2] = sin(b);
+		} else if (R_ParseShaderSun(token, text, &shader.sun)) {
+			continue;
 		} else if (!Q_stricmp(token, "deformVertexes")) {
 			ParseDeform(text);
 			continue;

@@ -473,7 +473,8 @@ The main-init for the lensflaresys ... should be called at every vid_restart
 */
 void CG_InitLensflareSystem(void) {
 	int i;
-	char tmpstr[256];
+	const char *settings;
+	const char *name;
 
 	memset(&g_flares, 0, sizeof(g_flares));
 	memset(&g_lensflares, 0, sizeof(g_lensflares));
@@ -483,13 +484,18 @@ void CG_InitLensflareSystem(void) {
 	}
 	g_freeflares = &g_flares[MAX_FLARES - 1];
 
-	// normalized "skylensflare_dir" values followed by the "skylensflare" values from worldspawn
-	Q_strncpyz(tmpstr, cg_skyLensflare.string, sizeof(tmpstr));
-	if (tmpstr[0] != '\0') {
-		sscanf(tmpstr, "%f %f %f", &cg.skylensflare_dir[0], &cg.skylensflare_dir[1], &cg.skylensflare_dir[2]);
-		Q_strncpyz(cg.skylensflare, (char *)(strchr(tmpstr, '>') + 1), sizeof(cg.skylensflare));
-	} else {
-		cg.skylensflare[0] = '\0';
+	settings = Info_ValueForKey(CG_ConfigString(CS_SYSTEMINFO), "g_skyLensflare");
+	name = strchr(settings, '>');
+	if (name && name[1]) {
+		char sunDirection[64];
+
+		Q_strncpyz(cg.skylensflare, name + 1, sizeof(cg.skylensflare));
+		trap_Cvar_VariableStringBuffer("r_mapSunDirection", sunDirection, sizeof(sunDirection));
+		cg.skylensflareUsesSun = sunDirection[0] != '\0';
+		sscanf(cg.skylensflareUsesSun ? sunDirection : settings, "%f %f %f", &cg.skylensflare_dir[0],
+			   &cg.skylensflare_dir[1], &cg.skylensflare_dir[2]);
+		if (!VectorNormalize(cg.skylensflare_dir))
+			cg.skylensflare[0] = '\0';
 	}
 
 	// default lf vv
@@ -910,9 +916,8 @@ void CG_AddLFsToScreen(void) {
 		vec3_t tmpv3 = {CG_LENS_DIR_MARKER, 0, 0};
 		vec3_t tmpv32;
 
-		VectorNormalize(cg.skylensflare_dir);
-
-		if (cg.wopSky[0] != '\0') {
+		// Rotate only the legacy direction so shader-based flares stay aligned with the renderer's sun.
+		if (!cg.skylensflareUsesSun && cg.wopSky[0] != '\0') {
 			vec3_t wopSkyAxis[3];
 
 			tmpv32[0] = -cg.wopSky_Angles[0] * sin(cg.time * 0.0001f * cg.wopSky_TimeFactors[0]);

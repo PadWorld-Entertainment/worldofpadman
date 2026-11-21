@@ -1837,6 +1837,30 @@ qboolean RE_GetEntityToken(char *buffer, int size) {
 
 /*
 =================
+R_LoadWorldSun
+=================
+*/
+static void R_LoadWorldSun(void) {
+	const shaderSun_t *sun = NULL;
+	int i;
+
+	for (i = 0; i < s_worldData.numsurfaces; i++) {
+		const shader_t *shader = s_worldData.surfaces[i].shader;
+		if (shader->remappedShader)
+			shader = shader->remappedShader;
+		if ((shader->isSky || (shader->surfaceFlags & SURF_SKY)) && shader->sun.type > (sun ? sun->type : SHADER_SUN_NONE))
+			sun = &shader->sun;
+	}
+
+	if (sun) {
+		VectorCopy(sun->direction, tr.sunDirection);
+		VectorCopy(sun->light, tr.sunLight);
+	}
+	R_SetMapSunDirection(sun);
+}
+
+/*
+=================
 RE_LoadWorldMap
 
 Called directly from cgame
@@ -1904,6 +1928,7 @@ void RE_LoadWorldMap(const char *name) {
 	R_LoadVisibility(&header->lumps[LUMP_VISIBILITY]);
 	R_LoadEntities(&header->lumps[LUMP_ENTITIES]);
 	R_LoadLightGrid(&header->lumps[LUMP_LIGHTGRID]);
+	R_LoadWorldSun();
 
 	s_worldData.dataSize = (unsigned char *)ri.Hunk_Alloc(0, h_low) - startMarker;
 

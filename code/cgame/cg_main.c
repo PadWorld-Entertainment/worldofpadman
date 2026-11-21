@@ -189,7 +189,6 @@ vmCvar_t cg_warmupReady;
 vmCvar_t cg_curWarmupReady;
 
 vmCvar_t cg_sky;
-vmCvar_t cg_skyLensflare;
 
 vmCvar_t cg_timestamps;
 
@@ -325,7 +324,6 @@ static cvarTable_t cvarTable[] = {	   // bk001129
 	{&cg_curWarmupReady, "g_curWarmupReady", "", CVAR_SYSTEMINFO},
 
 	{&cg_sky, "g_sky", "", CVAR_SYSTEMINFO},
-	{&cg_skyLensflare, "g_skyLensflare", "", CVAR_SYSTEMINFO},
 
 	{&cg_timestamps, "cg_timestamps", "0", CVAR_ARCHIVE},
 
