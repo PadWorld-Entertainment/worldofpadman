@@ -86,12 +86,10 @@ static void R_IssueRenderCommands(void) {
 		if (backEnd.throttle)
 			return; // or throttled on demand
 	} else {
-#ifdef USE_VULKAN
 		if (VKimp_IsMinimized() && !RE_CanMinimize()) {
 			backEnd.screenshotMask = 0;
 			return;
 		}
-#endif
 	}
 
 	// actually start the commands going
@@ -144,9 +142,7 @@ returns NULL if there is not enough space for important commands
 =============
 */
 void *R_GetCommandBuffer(int bytes) {
-#ifdef USE_VULKAN
 	tr.lastRenderCommand = RC_END_OF_LIST;
-#endif
 	return R_GetCommandBufferReserved(bytes, PAD(sizeof(swapBuffersCommand_t), sizeof(void *)));
 }
 
@@ -170,12 +166,10 @@ void R_AddDrawSurfCmd(drawSurf_t *drawSurfs, int numDrawSurfs) {
 	cmd->refdef = tr.refdef;
 	cmd->viewParms = tr.viewParms;
 
-#ifdef USE_VULKAN
 	tr.numDrawSurfCmds++;
 	if (tr.drawSurfCmd == NULL) {
 		tr.drawSurfCmd = cmd;
 	}
-#endif
 }
 
 /*
@@ -291,9 +285,7 @@ void RE_BeginFrame(stereoFrame_t stereoFrame) {
 
 	glState.finishCalled = qfalse;
 
-#ifdef USE_VULKAN
 	backEnd.doneBloom = qfalse;
-#endif
 
 	backEnd.color2D.u32 = ~0U;
 
@@ -305,9 +297,7 @@ void RE_BeginFrame(stereoFrame_t stereoFrame) {
 			return;
 
 		cmd->commandId = RC_DRAW_BUFFER;
-#ifdef USE_VULKAN
 		tr.lastRenderCommand = RC_DRAW_BUFFER;
-#endif
 
 		if (stereoFrame == STEREO_LEFT) {
 			cmd->buffer = (int)GL_BACK_LEFT;
@@ -325,15 +315,8 @@ void RE_BeginFrame(stereoFrame_t stereoFrame) {
 			if ((cmd = R_GetCommandBuffer(sizeof(*cmd))) == NULL)
 				return;
 			cmd->commandId = RC_DRAW_BUFFER;
-#ifdef USE_VULKAN
 			tr.lastRenderCommand = RC_DRAW_BUFFER;
 			cmd->buffer = 0;
-#else
-			if (!Q_stricmp(r_drawBuffer->string, "GL_FRONT"))
-				cmd->buffer = (int)GL_FRONT;
-			else
-				cmd->buffer = (int)GL_BACK;
-#endif
 		} else if (stereoFrame == STEREO_RIGHT) {
 			clearDepthCommand_t *cldcmd;
 
@@ -356,15 +339,8 @@ void RE_BeginFrame(stereoFrame_t stereoFrame) {
 		if ((cmd = R_GetCommandBuffer(sizeof(*cmd))) == NULL)
 			return;
 		cmd->commandId = RC_DRAW_BUFFER;
-#ifdef USE_VULKAN
 		tr.lastRenderCommand = RC_DRAW_BUFFER;
 		cmd->buffer = 0;
-#else
-		if (!Q_stricmp(r_drawBuffer->string, "GL_FRONT"))
-			cmd->buffer = (int)GL_FRONT;
-		else
-			cmd->buffer = (int)GL_BACK;
-#endif
 
 		if (r_anaglyphMode->modified) {
 			if ((colcmd = R_GetCommandBuffer(sizeof(*colcmd))) == NULL)
@@ -376,11 +352,7 @@ void RE_BeginFrame(stereoFrame_t stereoFrame) {
 	}
 
 #ifndef USE_BUFFER_CLEAR
-#ifdef USE_VULKAN
 	if (r_fastsky->integer && vk.clearAttachment) {
-#else
-	if (r_fastsky->integer) {
-#endif
 		if (stereoFrame != STEREO_RIGHT) {
 			clearColorCommand_t *clrcmd;
 			if ((clrcmd = R_GetCommandBuffer(sizeof(*clrcmd))) == NULL)
@@ -496,10 +468,8 @@ void RE_FinishBloom(void) {
 }
 
 qboolean RE_CanMinimize(void) {
-#ifdef USE_VULKAN
 	if (vk.fboActive || vk.offscreenRender)
 		return qtrue;
-#endif
 	return qfalse;
 }
 

@@ -569,7 +569,6 @@ static void R_SetupProjectionZ(viewParms_t *dest) {
 
 	dest->projectionMatrix[2] = 0;
 	dest->projectionMatrix[6] = 0;
-#ifdef USE_VULKAN
 #ifdef USE_REVERSED_DEPTH
 	dest->projectionMatrix[10] = zNear / depth;
 	dest->projectionMatrix[14] = zFar * zNear / depth;
@@ -577,21 +576,15 @@ static void R_SetupProjectionZ(viewParms_t *dest) {
 	dest->projectionMatrix[10] = -zFar / depth;
 	dest->projectionMatrix[14] = -zFar * zNear / depth;
 #endif
-#else
-	dest->projectionMatrix[10] = -(zFar + zNear) / depth;
-	dest->projectionMatrix[14] = -2 * zFar * zNear / depth;
-#endif
 
 	if (dest->portalView != PV_NONE) {
 		float plane[4];
 		float plane2[4];
 		vec4_t q, c;
 
-#ifdef USE_VULKAN
 #ifdef USE_REVERSED_DEPTH
 		dest->projectionMatrix[10] = -zFar / depth;
 		dest->projectionMatrix[14] = -zFar * zNear / depth;
-#endif
 #endif
 		// transform portal plane into camera space
 		plane[0] = dest->portalPlane.normal[0];
@@ -609,11 +602,7 @@ static void R_SetupProjectionZ(viewParms_t *dest) {
 		q[0] = (((plane2[0] > 0) - (plane2[0] < 0)) + dest->projectionMatrix[8]) / dest->projectionMatrix[0];
 		q[1] = (((plane2[1] > 0) - (plane2[1] < 0)) + dest->projectionMatrix[9]) / dest->projectionMatrix[5];
 		q[2] = -1.0f;
-#ifdef USE_VULKAN
 		q[3] = -dest->projectionMatrix[10] / dest->projectionMatrix[14];
-#else
-		q[3] = (1.0f + dest->projectionMatrix[10]) / dest->projectionMatrix[14];
-#endif
 		float scale = 2.0f / (DotProduct(plane2, q) + plane2[3] * q[3]);
 		for (int i = 0; i < 4; i++) {
 			c[i] = plane2[i] * scale;
@@ -621,11 +610,7 @@ static void R_SetupProjectionZ(viewParms_t *dest) {
 
 		dest->projectionMatrix[2] = c[0];
 		dest->projectionMatrix[6] = c[1];
-#ifdef USE_VULKAN
 		dest->projectionMatrix[10] = c[2];
-#else
-		dest->projectionMatrix[10] = c[2] + 1.0f;
-#endif
 		dest->projectionMatrix[14] = c[3];
 
 #ifdef USE_REVERSED_DEPTH
@@ -1114,7 +1099,7 @@ static qboolean R_MirrorViewBySurface(const drawSurf_t *drawSurf, int entityNum)
 	}
 #endif
 
-#if defined(USE_VULKAN) && !defined(USE_BUFFER_CLEAR)
+#ifndef USE_BUFFER_CLEAR
 	if (tess.numVertexes > 2 && r_fastsky->integer && vk.clearAttachment) {
 #else
 	if (tess.numVertexes > 2 && r_fastsky->integer) {
@@ -1445,7 +1430,7 @@ static void R_SortDrawSurfs(drawSurf_t *drawSurfs, int numDrawSurfs) {
 			if (r_portalOnly->integer) {
 				return;
 			}
-#if defined(USE_VULKAN) && !defined(USE_BUFFER_CLEAR)
+#ifndef USE_BUFFER_CLEAR
 			if (r_fastsky->integer == 0 || !vk.clearAttachment) {
 #else
 			if (r_fastsky->integer == 0) {

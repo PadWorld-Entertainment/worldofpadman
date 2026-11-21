@@ -82,7 +82,6 @@ static inline float Q_atof(const char *text) {
 	return isfinite(value) ? value : 0.0f;
 }
 
-#ifdef USE_VULKAN
 #include "vk.h"
 // GL constants substitutions
 typedef enum {
@@ -114,9 +113,6 @@ typedef enum {
 #define GLint int
 #define GLuint unsigned int
 #define GLboolean VkBool32
-#else
-#define GL_INDEX_TYPE GL_UNSIGNED_INT
-#endif
 
 typedef uint32_t glIndex_t;
 
@@ -381,11 +377,7 @@ typedef struct {
 	unsigned int dlight : 1;
 } textureBundle_t;
 
-#ifdef USE_VULKAN
 #define NUM_TEXTURE_BUNDLES 3
-#else
-#define NUM_TEXTURE_BUNDLES 2
-#endif
 
 typedef enum {
 	ST_COLORMAP = 0,
@@ -411,7 +403,6 @@ typedef struct {
 	vec4_t normalScale;
 	vec4_t specularScale;
 
-#ifdef USE_VULKAN
 	uint32_t tessFlags;
 	uint32_t numTexBundles;
 
@@ -420,7 +411,6 @@ typedef struct {
 
 	uint32_t vk_pipeline_df; // depthFragment
 	uint32_t vk_mirror_pipeline_df;
-#endif
 
 #ifdef USE_VBO
 	uint32_t rgb_offset[NUM_TEXTURE_BUNDLES]; // within current shader
@@ -570,10 +560,8 @@ typedef struct {
 	int numLitSurfs;
 	struct litSurf_s *litSurfs;
 #endif
-#ifdef USE_VULKAN
 	qboolean switchRenderPass;
 	qboolean needScreenMap;
-#endif
 } trRefdef_t;
 
 typedef struct image_s {
@@ -586,7 +574,6 @@ typedef struct image_s {
 	imgFlags_t flags;
 	int frameUsed; // for texture usage in frame statistics
 
-#ifdef USE_VULKAN
 	int internalFormat;
 
 	VkSamplerAddressMode wrapClampMode;
@@ -595,11 +582,6 @@ typedef struct image_s {
 	// Descriptor set that contains single descriptor used to access the given image.
 	// It is updated only once during image initialization.
 	VkDescriptorSet descriptor;
-#else
-	GLuint texnum; // gl texture binding
-	GLint internalFormat;
-	int TMU; // only needed for voodoo2
-#endif
 
 } image_t;
 
@@ -1278,12 +1260,10 @@ typedef struct {
 	qboolean mapLoading;
 
 	int needScreenMap;
-#ifdef USE_VULKAN
 	drawSurfsCommand_t *drawSurfCmd;
 	int numDrawSurfCmds;
 	int lastRenderCommand;
 	int numFogs; // read before parsing shaders
-#endif
 
 	qboolean vertexLightingAllowed;
 } trGlobals_t;
@@ -1299,10 +1279,8 @@ extern glstatic_t gls;
 
 extern void myGlMultMatrix(const float *a, const float *b, float *out);
 
-#ifdef USE_VULKAN
 extern Vk_Instance vk;	  // shouldn't be cleared during ref re-init
 extern Vk_World vk_world; // this data is cleared during ref re-init
-#endif
 
 //
 // cvars
@@ -1337,7 +1315,6 @@ extern cvar_t *r_dlightScale;	  // 0.1 - 1.0
 extern cvar_t *r_dlightIntensity; // 0.1 - 1.0
 #endif
 extern cvar_t *r_dlightSaturation; // 0.0 - 1.0
-#ifdef USE_VULKAN
 extern cvar_t *r_device;
 #ifdef USE_VBO
 extern cvar_t *r_vbo;
@@ -1364,7 +1341,6 @@ extern cvar_t *r_baseSpecular;
 extern cvar_t *r_baseGloss;
 extern cvar_t *r_parallaxMapping;
 extern cvar_t *r_pbr;
-#endif
 
 extern cvar_t *r_dlightBacks; // dlight non-facing surfaces for continuity
 
@@ -1638,9 +1614,7 @@ typedef struct shaderCommands_s {
 	qboolean dlightUpdateParams;
 #endif
 
-#ifdef USE_VULKAN
 	Vk_Depth_Range depthRange;
-#endif
 
 	// info extracted from current shader
 #ifdef USE_TESS_NEEDS_NORMAL
@@ -1998,12 +1972,6 @@ qboolean RE_CanMinimize(void);
 const glconfig_t *RE_GetConfig(void);
 void RE_VertexLighting(qboolean allowed);
 
-#ifndef USE_VULKAN
-#define GLE(ret, name, ...) extern ret(APIENTRY *q##name)(__VA_ARGS__);
-QGL_Core_PROCS;
-QGL_Ext_PROCS;
-#undef GLE
-#endif
 
 #ifdef USE_VBO
 // VBO functions
@@ -2020,10 +1988,8 @@ extern void VBO_Flush(void);
 
 int R_GetLightmapCoords(const int lightmapIndex, float *x, float *y);
 
-#ifdef USE_VULKAN
 void R_LoadDDS(const char *filename, byte **pic, int *width, int *height, VkFormat *picFormat, int *numMips,
 			   int *dataSize);
 void R_SaveDDS(const char *filename, byte *pic, int width, int height, int depth);
-#endif
 
 #endif // TR_LOCAL_H
