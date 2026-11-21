@@ -15,20 +15,17 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
-along with Foobar; if not, write to the Free Software
+along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
-// tr_bsp.c
+// tr_map.c
 
-#include "tr_parser.h"
-#include "ref_import.h"
-#include "tr_cvar.h"
-#include "tr_globals.h"
 #include "tr_local.h"
-#include "tr_shader.h"
-#include "vk_image.h"
-#include "render_export.h"
+#ifdef USE_VULKAN
+#include "vk.h"
+#endif
+
 /*
 
 Loads and prepares a map file for scene rendering.
@@ -40,7 +37,9 @@ void RE_LoadWorldMap( const char *name );
 */
 
 static world_t s_worldData;
-static unsigned char *fileBase = NULL;
+static byte *fileBase;
+
+static int c_gridVerts;
 
 //===============================================================================
 
@@ -94,117 +93,361 @@ static void HSVtoRGB(float h, float s, float v, float rgb[3]) {
 
 /*
 ===============
-R_ColorShiftLightingBytes
+R_ClampDenorm
 
+Clamp fp values that may result in denormalization after further multiplication
 ===============
 */
-static void R_ColorShiftLightingBytes(byte in[4], byte out[4]) {
-	int r, g, b;
+float R_ClampDenorm(float v) {
+	if (fabsf(v) > 0.0f && fabsf(v) < 1e-9f) {
+		return 0.0f;
+	} else {
+		return v;
+	}
+}
+
+/*
+===============
+R_ColorShiftLightingBytes
+===============
+*/
+void R_ColorShiftLightingBytes(const byte in[4], byte out[4], qboolean hasAlpha) {
+	int shift, r, g, b;
 
 	// shift the color data based on overbright range
-	int shift = 2;
-	// r_mapOverBrightBits->integer;
+	shift = r_mapOverBrightBits->integer - tr.overbrightBits;
 
 	// shift the data based on overbright range
-	r = in[0] * shift;
-	g = in[1] * shift;
-	b = in[2] * shift;
-
-	// normalize by color instead of saturating to white
-	if ((r | g | b) > 255) {
-		int max;
-
-		max = r > g ? r : g;
-		max = max > b ? max : b;
-		r = r * 255 / max;
-		g = g * 255 / max;
-		b = b * 255 / max;
+	if (shift >= 0) {
+		r = in[0] << shift;
+		g = in[1] << shift;
+		b = in[2] << shift;
+		// normalize by color instead of saturating to white
+		if ((r | g | b) > 255) {
+			int max = r > g ? r : g;
+			max = max > b ? max : b;
+			r = r * 255 / max;
+			g = g * 255 / max;
+			b = b * 255 / max;
+		}
+	} else {
+		r = in[0] >> -shift;
+		g = in[1] >> -shift;
+		b = in[2] >> -shift;
 	}
 
-	out[0] = r;
-	out[1] = g;
-	out[2] = b;
-	out[3] = in[3];
+	if (r_mapGreyScale->integer) {
+		const byte luma = LUMA(r, g, b);
+		out[0] = luma;
+		out[1] = luma;
+		out[2] = luma;
+	} else if (r_mapGreyScale->value) {
+		const float scale = fabs(r_mapGreyScale->value);
+		const float luma = LUMA(r, g, b);
+		out[0] = LERP(r, luma, scale);
+		out[1] = LERP(g, luma, scale);
+		out[2] = LERP(b, luma, scale);
+	} else {
+		out[0] = r;
+		out[1] = g;
+		out[2] = b;
+	}
+
+	if (hasAlpha) {
+		out[3] = in[3];
+	}
+}
+
+#define LIGHTMAP_SIZE 128
+#define LIGHTMAP_BORDER 2
+#define LIGHTMAP_LEN (LIGHTMAP_SIZE + LIGHTMAP_BORDER * 2)
+
+static const int lightmapFlags = IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION | IMGFLAG_LIGHTMAP | IMGFLAG_NOSCALE;
+
+static int lightmapWidth;
+static int lightmapHeight;
+static int lightmapCountX;
+static int lightmapCountY;
+
+static void FillBorders(byte *img) {
+#define PIX(xx, yy, offs) img[((yy) * LIGHTMAP_LEN + (xx)) * 4 + (offs)]
+	int x0, y0;
+	int x1, y1;
+	int n, len, i;
+
+	for (n = LIGHTMAP_BORDER; n > 0; n--) {
+		x0 = n - 1;
+		x1 = LIGHTMAP_LEN - n;
+		y0 = n - 1;
+		y1 = LIGHTMAP_LEN - n;
+		len = LIGHTMAP_SIZE + (LIGHTMAP_BORDER * 2 - n);
+		for (i = n; i < len; i++) {
+			PIX(i, y0, 0) = PIX(i, y0 + 1, 0);
+			PIX(i, y0, 1) = PIX(i, y0 + 1, 1);
+			PIX(i, y0, 2) = PIX(i, y0 + 1, 2);
+			PIX(i, y0, 3) = PIX(i, y0 + 1, 3);
+
+			PIX(x0, i, 0) = PIX(x0 + 1, i, 0);
+			PIX(x0, i, 1) = PIX(x0 + 1, i, 1);
+			PIX(x0, i, 2) = PIX(x0 + 1, i, 2);
+			PIX(x0, i, 3) = PIX(x0 + 1, i, 3);
+
+			PIX(i, y1, 0) = PIX(i, y1 - 1, 0);
+			PIX(i, y1, 1) = PIX(i, y1 - 1, 1);
+			PIX(i, y1, 2) = PIX(i, y1 - 1, 2);
+			PIX(i, y1, 3) = PIX(i, y1 - 1, 3);
+
+			PIX(x1, i, 0) = PIX(x1 - 1, i, 0);
+			PIX(x1, i, 1) = PIX(x1 - 1, i, 1);
+			PIX(x1, i, 2) = PIX(x1 - 1, i, 2);
+			PIX(x1, i, 3) = PIX(x1 - 1, i, 3);
+		}
+
+		// interpolate corners
+		PIX(x0, y0, 0) = (int)(PIX(x0, y0 + 1, 0) + PIX(x0 + 1, y0, 0)) >> 1;
+		PIX(x0, y0, 1) = (int)(PIX(x0, y0 + 1, 1) + PIX(x0 + 1, y0, 1)) >> 1;
+		PIX(x0, y0, 2) = (int)(PIX(x0, y0 + 1, 2) + PIX(x0 + 1, y0, 2)) >> 1;
+		PIX(x0, y0, 3) = (int)(PIX(x0, y0 + 1, 3) + PIX(x0 + 1, y0, 3)) >> 1;
+
+		PIX(x1, y0, 0) = (int)(PIX(x1 - 1, y0, 0) + PIX(x1, y0 + 1, 0)) >> 1;
+		PIX(x1, y0, 1) = (int)(PIX(x1 - 1, y0, 1) + PIX(x1, y0 + 1, 1)) >> 1;
+		PIX(x1, y0, 2) = (int)(PIX(x1 - 1, y0, 2) + PIX(x1, y0 + 1, 2)) >> 1;
+		PIX(x1, y0, 3) = (int)(PIX(x1 - 1, y0, 3) + PIX(x1, y0 + 1, 3)) >> 1;
+
+		PIX(x0, y1, 0) = (int)(PIX(x0, y1 - 1, 0) + PIX(x0 + 1, y1, 0)) >> 1;
+		PIX(x0, y1, 1) = (int)(PIX(x0, y1 - 1, 1) + PIX(x0 + 1, y1, 1)) >> 1;
+		PIX(x0, y1, 2) = (int)(PIX(x0, y1 - 1, 2) + PIX(x0 + 1, y1, 2)) >> 1;
+		PIX(x0, y1, 3) = (int)(PIX(x0, y1 - 1, 3) + PIX(x0 + 1, y1, 3)) >> 1;
+
+		PIX(x1, y1, 0) = (int)(PIX(x1, y1 - 1, 0) + PIX(x1 - 1, y1, 0)) >> 1;
+		PIX(x1, y1, 1) = (int)(PIX(x1, y1 - 1, 1) + PIX(x1 - 1, y1, 1)) >> 1;
+		PIX(x1, y1, 2) = (int)(PIX(x1, y1 - 1, 2) + PIX(x1 - 1, y1, 2)) >> 1;
+		PIX(x1, y1, 3) = (int)(PIX(x1, y1 - 1, 3) + PIX(x1 - 1, y1, 3)) >> 1;
+	}
+}
+
+/*
+===============
+R_ProcessLightmap
+
+expand the 24 bit on-disk to 32 bit and return max.intensity
+===============
+*/
+static float R_ProcessLightmap(byte *image, const byte *buf_p, float maxIntensity) {
+	int x, y;
+
+	if (0 && r_lightmap->integer == 2) {
+		int j;
+		// color code by intensity as development tool	(FIXME: check range)
+		for (j = 0; j < LIGHTMAP_SIZE * LIGHTMAP_SIZE; j++) {
+			float r = buf_p[j * 3 + 0];
+			float g = buf_p[j * 3 + 1];
+			float b = buf_p[j * 3 + 2];
+			float intensity;
+			float out[3] = {0.0, 0.0, 0.0};
+
+			intensity = 0.33f * r + 0.685f * g + 0.063f * b;
+
+			if (intensity > 255)
+				intensity = 1.0f;
+			else
+				intensity /= 255.0f;
+
+			if (intensity > maxIntensity)
+				maxIntensity = intensity;
+
+			HSVtoRGB(intensity, 1.00, 0.50, out);
+
+			image[j * 4 + 0] = out[0] * 255;
+			image[j * 4 + 1] = out[1] * 255;
+			image[j * 4 + 2] = out[2] * 255;
+			image[j * 4 + 3] = 255;
+		}
+	} else {
+		if (tr.mergeLightmaps) {
+			for (y = 0; y < LIGHTMAP_SIZE; y++) {
+				for (x = 0; x < LIGHTMAP_SIZE; x++) {
+					byte *dst = &image[((y + LIGHTMAP_BORDER) * LIGHTMAP_LEN + x + LIGHTMAP_BORDER) * 4];
+					R_ColorShiftLightingBytes(buf_p, dst, qfalse);
+					dst[3] = 255;
+					buf_p += 3;
+				}
+			}
+			FillBorders(image);
+		} else {
+			// legacy path
+			for (y = 0; y < LIGHTMAP_SIZE; y++) {
+				for (x = 0; x < LIGHTMAP_SIZE; x++) {
+					byte *dst = &image[(y * LIGHTMAP_SIZE + x) * 4];
+					R_ColorShiftLightingBytes(buf_p, dst, qfalse);
+					dst[3] = 255;
+					buf_p += 3;
+				}
+			}
+		}
+	}
+
+	return maxIntensity;
+}
+
+static int SetLightmapParams(int numLightmaps, int maxTextureSize) {
+	lightmapWidth = log2pad(LIGHTMAP_LEN, 1);
+	lightmapHeight = log2pad(LIGHTMAP_LEN, 1);
+
+	lightmapCountX = 1;
+	lightmapCountY = 1;
+
+	while (lightmapWidth < maxTextureSize && lightmapCountX * lightmapCountY < numLightmaps) {
+		lightmapWidth = log2pad(lightmapWidth + LIGHTMAP_LEN, 1);
+		lightmapCountX = lightmapWidth / LIGHTMAP_LEN;
+		if (lightmapCountX * lightmapCountY >= numLightmaps)
+			break;
+		lightmapHeight = log2pad(lightmapHeight + LIGHTMAP_LEN, 1);
+		lightmapCountY = lightmapHeight / LIGHTMAP_LEN;
+	}
+
+	tr.lightmapMod = lightmapCountX * lightmapCountY;
+
+	tr.lightmapScale[0] = (double)LIGHTMAP_SIZE / (double)lightmapWidth;
+	tr.lightmapScale[1] = (double)LIGHTMAP_SIZE / (double)lightmapHeight;
+
+	numLightmaps = (numLightmaps + tr.lightmapMod - 1) / tr.lightmapMod;
+
+	return numLightmaps;
+}
+
+int R_GetLightmapCoords(const int lightmapIndex, float *x, float *y) {
+	const int lightmapNum = lightmapIndex / tr.lightmapMod;
+	const int cN = lightmapIndex % tr.lightmapMod;
+	const int cX = cN % lightmapCountX;
+	const int cY = cN / lightmapCountX;
+
+	*x = (float)(LIGHTMAP_BORDER + cX * LIGHTMAP_LEN) / (float)lightmapWidth;
+	*y = (float)(LIGHTMAP_BORDER + cY * LIGHTMAP_LEN) / (float)lightmapHeight;
+
+	return lightmapNum;
+}
+
+/*
+===============
+R_LoadMergedLightmaps
+===============
+*/
+static void R_LoadMergedLightmaps(const lump_t *l, byte *image) {
+	const byte *buf;
+	int offs;
+	int i, x, y;
+	float maxIntensity = 0;
+
+	if (l->filelen < LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3)
+		return;
+
+	buf = fileBase + l->fileofs;
+
+	// create all the lightmaps
+	tr.numLightmaps = l->filelen / (LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3);
+
+	tr.numLightmaps = SetLightmapParams(tr.numLightmaps, glConfig.maxTextureSize);
+
+	tr.lightmaps = ri.Hunk_Alloc(tr.numLightmaps * sizeof(image_t *), h_low);
+
+	for (offs = 0, i = 0; i < tr.numLightmaps; i++) {
+
+		tr.lightmaps[i] = R_CreateImage2(va("*mergedLightmap%d", i), NULL, NULL, lightmapWidth, lightmapHeight,
+										 lightmapFlags | IMGFLAG_CLAMPTOBORDER);
+
+		for (y = 0; y < lightmapCountY; y++) {
+			if (offs >= l->filelen)
+				break;
+
+			for (x = 0; x < lightmapCountX; x++) {
+				if (offs >= l->filelen)
+					break;
+
+				R_ProcessLightmap(image, buf + offs, maxIntensity);
+
+#ifdef USE_VULKAN
+				vk_upload_image_data(tr.lightmaps[i], x * LIGHTMAP_LEN, y * LIGHTMAP_LEN, LIGHTMAP_LEN, LIGHTMAP_LEN, 1,
+									 image, LIGHTMAP_LEN * LIGHTMAP_LEN * 4, qtrue);
+#else
+				R_UploadSubImage(image, x * LIGHTMAP_LEN, y * LIGHTMAP_LEN, LIGHTMAP_LEN, LIGHTMAP_LEN,
+								 tr.lightmaps[i]);
+#endif
+
+				offs += LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3;
+			}
+		}
+#ifdef USE_VULKAN
+		//
+#else
+		ri.Printf(PRINT_DEVELOPER, "lightmaps[%i]=%i\n", i, tr.lightmaps[i]->texnum);
+#endif
+	}
+
+	// if ( r_lightmap->integer == 2 )	{
+	//	ri.Printf( PRINT_ALL, "Brightest lightmap value: %d\n", ( int ) ( maxIntensity * 255 ) );
+	// }
 }
 
 /*
 ===============
 R_LoadLightmaps
-
 ===============
 */
-#define LIGHTMAP_SIZE 128
-static void R_LoadLightmaps(lump_t *l) {
-	byte *buf, *buf_p;
-	int len;
-	unsigned char image[LIGHTMAP_SIZE * LIGHTMAP_SIZE * 4];
-	int i, j;
+static void R_LoadLightmaps(const lump_t *l) {
+	const byte *buf;
+	byte image[LIGHTMAP_LEN * LIGHTMAP_LEN * 4];
+	int i, numLightmaps;
 	float maxIntensity = 0;
-	double sumIntensity = 0;
 
-	len = l->filelen;
-	if (!len) {
+	tr.numLightmaps = 0;
+	tr.mergeLightmaps = qfalse;
+	tr.lightmapScale[0] = 1.0f;
+	tr.lightmapScale[1] = 1.0f;
+	tr.lightmapOffset[0] = 0.0f;
+	tr.lightmapOffset[1] = 0.0f;
+	tr.lightmapMod = MAX_QINT;
+	lightmapWidth = LIGHTMAP_SIZE;
+	lightmapHeight = LIGHTMAP_SIZE;
+	lightmapCountX = 1;
+	lightmapCountY = 1;
+
+	if (l->filelen < LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3) {
 		return;
-	}
-	buf = fileBase + l->fileofs;
-
-	// create all the lightmaps
-	tr.numLightmaps = len / (LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3);
-	if (tr.numLightmaps == 1) {
-		// FIXME: HACK: maps with only one lightmap turn up fullbright for some reason.
-		// this avoids this, but isn't the correct solution.
-		tr.numLightmaps++;
 	}
 
 	// if we are in r_vertexLight mode, we don't need the lightmaps at all
-	if (r_vertexLight->integer) {
+	if (r_vertexLight->integer || glConfig.hardwareType == GLHW_PERMEDIA2) {
 		return;
 	}
 
-	for (i = 0; i < tr.numLightmaps; i++) {
-		// expand the 24 bit on-disk to 32 bit
-		buf_p = buf + i * LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3;
+	numLightmaps = l->filelen / (LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3);
 
-		if (r_lightmap->integer == 2) { // color code by intensity as development tool	(FIXME: check range)
-			for (j = 0; j < LIGHTMAP_SIZE * LIGHTMAP_SIZE; j++) {
-				float r = buf_p[j * 3 + 0];
-				float g = buf_p[j * 3 + 1];
-				float b = buf_p[j * 3 + 2];
-				float intensity;
-				float out[3] = {0};
-
-				intensity = 0.33f * r + 0.685f * g + 0.063f * b;
-
-				if (intensity > 255)
-					intensity = 1.0f;
-				else
-					intensity /= 255.0f;
-
-				if (intensity > maxIntensity)
-					maxIntensity = intensity;
-
-				HSVtoRGB(intensity, 1.00, 0.50, out);
-
-				image[j * 4 + 0] = out[0] * 255;
-				image[j * 4 + 1] = out[1] * 255;
-				image[j * 4 + 2] = out[2] * 255;
-				image[j * 4 + 3] = 255;
-
-				sumIntensity += intensity;
-			}
-		} else {
-			for (j = 0; j < LIGHTMAP_SIZE * LIGHTMAP_SIZE; j++) {
-				R_ColorShiftLightingBytes(&buf_p[j * 3], &image[j * 4]);
-				image[j * 4 + 3] = 255;
-			}
+	if (r_mergeLightmaps->integer && numLightmaps > 1) {
+		// check for low texture sizes
+		if (glConfig.maxTextureSize >= LIGHTMAP_LEN * 2) {
+			tr.mergeLightmaps = qtrue;
+			R_LoadMergedLightmaps(l, image); // reuse stack space
+			return;
 		}
-		tr.lightmaps[i] =
-			R_CreateImage(va("*lightmap%d", i), image, LIGHTMAP_SIZE, LIGHTMAP_SIZE, qfalse, qfalse, GL_CLAMP);
 	}
 
-	if (r_lightmap->integer == 2) {
-		ri.Printf(PRINT_ALL, "Brightest lightmap value: %d\n", (int)(maxIntensity * 255));
+	buf = fileBase + l->fileofs;
+
+	// create all the lightmaps
+	tr.numLightmaps = numLightmaps;
+
+	tr.lightmaps = ri.Hunk_Alloc(tr.numLightmaps * sizeof(image_t *), h_low);
+
+	for (i = 0; i < tr.numLightmaps; i++) {
+		maxIntensity = R_ProcessLightmap(image, buf + i * LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3, maxIntensity);
+		tr.lightmaps[i] = R_CreateImage2(va("*lightmap%d", i), NULL, image, LIGHTMAP_SIZE, LIGHTMAP_SIZE,
+										 lightmapFlags | IMGFLAG_CLAMPTOEDGE);
 	}
+
+	// if ( r_lightmap->integer == 2 )	{
+	//	ri.Printf( PRINT_ALL, "Brightest lightmap value: %d\n", ( int ) ( maxIntensity * 255 ) );
+	// }
 }
 
 /*
@@ -224,22 +467,42 @@ void RE_SetWorldVisData(const byte *vis) {
 R_LoadVisibility
 =================
 */
-static void R_LoadVisibility(lump_t *l) {
-	unsigned char *buf;
-	int len = (s_worldData.numClusters + 63) & ~63;
+static void R_LoadVisibility(const lump_t *l) {
+	unsigned numClusters, clusterBytes, len;
+	byte *buf;
 
-	ri.Printf(PRINT_ALL, "\n---R_LoadVisibility---\n");
-	s_worldData.novis = (byte *)ri.Hunk_Alloc(len, h_low);
-	memset(s_worldData.novis, 0xff, len);
+	len = PAD(s_worldData.numClusters, 64) >> 3;
+	s_worldData.novis = ri.Hunk_Alloc(len, h_low);
+	Com_Memset(s_worldData.novis, 0xff, len);
 
 	len = l->filelen;
 	if (!len) {
 		return;
 	}
-	buf = fileBase + l->fileofs;
 
-	s_worldData.numClusters = LittleLong(((int *)buf)[0]);
-	s_worldData.clusterBytes = LittleLong(((int *)buf)[1]);
+	if (len < VIS_HEADER) {
+		Com_Error(ERR_DROP, "%s: lump too short", __func__);
+	}
+
+	buf = fileBase + l->fileofs;
+	numClusters = LittleLong(((int *)buf)[0]);
+	clusterBytes = LittleLong(((int *)buf)[1]);
+
+	buf += VIS_HEADER;
+	len -= VIS_HEADER;
+
+	if ((uint64_t)numClusters * clusterBytes > len) {
+		Com_Error(ERR_DROP, "%s: lump too short", __func__);
+	}
+	if (numClusters < s_worldData.numClusters) {
+		Com_Error(ERR_DROP, "%s: bad numClusters", __func__);
+	}
+	if (clusterBytes < (numClusters + 7) >> 3) {
+		Com_Error(ERR_DROP, "%s: bad clusterBytes", __func__);
+	}
+
+	s_worldData.numClusters = numClusters;
+	s_worldData.clusterBytes = clusterBytes;
 
 	// CM_Load should have given us the vis data to share, so
 	// we don't need to allocate another copy
@@ -248,23 +511,30 @@ static void R_LoadVisibility(lump_t *l) {
 	} else {
 		byte *dest;
 
-		dest = (byte *)ri.Hunk_Alloc(len - 8, h_low);
-		memcpy(dest, buf + 8, len - 8);
+		dest = ri.Hunk_Alloc(len, h_low);
+		Com_Memcpy(dest, buf, len);
 		s_worldData.vis = dest;
 	}
 }
 
-static shader_t *ShaderForShaderNum(int shaderNum, int lightmapNum) {
-	dshader_t *dsh;
-	shader_t *shader;
+//===============================================================================
 
-	shaderNum = LittleLong(shaderNum);
+/*
+===============
+ShaderForShaderNum
+===============
+*/
+static shader_t *ShaderForShaderNum(const int shaderNum, int lightmapNum) {
+	shader_t *shader;
+	const dshader_t *dsh;
+
 	if (shaderNum < 0 || shaderNum >= s_worldData.numShaders) {
 		ri.Error(ERR_DROP, "ShaderForShaderNum: bad num %i", shaderNum);
 	}
+
 	dsh = &s_worldData.shaders[shaderNum];
 
-	if (r_vertexLight->integer) {
+	if ((r_vertexLight->integer && tr.vertexLightingAllowed) || glConfig.hardwareType == GLHW_PERMEDIA2) {
 		lightmapNum = LIGHTMAP_BY_VERTEX;
 	}
 
@@ -279,20 +549,86 @@ static shader_t *ShaderForShaderNum(int shaderNum, int lightmapNum) {
 		return tr.defaultShader;
 	}
 
+	if (r_singleShader->integer && !shader->isSky) {
+		return tr.defaultShader;
+	}
+
 	return shader;
 }
 
-static void setPlaneSignbits(cplane_t *out) {
-	int bits = 0;
-	int j;
+#ifdef USE_PMLIGHT
+static void GenerateNormals(srfSurfaceFace_t *face) {
+	vec3_t ba, ca, cross;
+	float *v1, *v2, *v3, *n1, *n2, *n3;
+	int i, *indices, i0, i1, i2;
 
-	// for fast box on planeside test
-	for (j = 0; j < 3; j++) {
-		if (out->normal[j] < 0) {
-			bits |= 1 << j;
+	indices = ((int *)((byte *)face + face->ofsIndices));
+
+	// store as vec4_t so we can simply use memcpy() during tesselation
+	face->normals = ri.Hunk_Alloc(face->numPoints * sizeof(tess.normal[0]), h_low);
+
+	for (i = 0; i < face->numIndices; i += 3) {
+		i0 = indices[i + 0];
+		i1 = indices[i + 1];
+		i2 = indices[i + 2];
+		if (i0 >= face->numPoints || i1 >= face->numPoints || i2 >= face->numPoints)
+			continue;
+		v1 = face->points[i0];
+		v2 = face->points[i1];
+		v3 = face->points[i2];
+		VectorSubtract(v3, v1, ca);
+		VectorSubtract(v2, v1, ba);
+		CrossProduct(ca, ba, cross);
+		n1 = face->normals + indices[i + 0] * 4;
+		n2 = face->normals + indices[i + 1] * 4;
+		n3 = face->normals + indices[i + 2] * 4;
+		VectorAdd(n1, cross, n1);
+		VectorAdd(n2, cross, n2);
+		VectorAdd(n3, cross, n3);
+	}
+
+	for (i = 0; i < face->numPoints; i++) {
+		n1 = face->normals + i * 4;
+		VectorNormalize2(n1, n1);
+		for (i0 = 0; i0 < 3; i0++) {
+			n1[i0] = R_ClampDenorm(n1[i0]);
 		}
 	}
-	out->signbits = bits;
+}
+#endif // USE_PMLIGHT
+
+/*
+=============
+qsort_idx
+=============
+*/
+static void qsort_idx(int32_t *a, const int n) {
+	int32_t temp[3], m;
+	int i, j, x;
+
+	i = 0;
+	j = n;
+	x = (n >> 1) * 3;
+	m = a[x + 0] + a[x + 1] + a[x + 2];
+
+	do {
+		while (a[i * 3 + 0] + a[i * 3 + 1] + a[i * 3 + 2] < m)
+			i++;
+		while (a[j * 3 + 0] + a[j * 3 + 1] + a[j * 3 + 2] > m)
+			j--;
+		if (i <= j) {
+			memcpy(temp, &a[i * 3], sizeof(temp));
+			memcpy(&a[i * 3], &a[j * 3], sizeof(temp));
+			memcpy(&a[j * 3], temp, sizeof(temp));
+			i++;
+			j--;
+		}
+	} while (i <= j);
+
+	if (j > 0)
+		qsort_idx(a, j);
+	if (n > i)
+		qsort_idx(a + i * 3, n - i);
 }
 
 /*
@@ -300,45 +636,47 @@ static void setPlaneSignbits(cplane_t *out) {
 ParseFace
 ===============
 */
-static void ParseFace(dsurface_t *ds, drawVert_t *verts, msurface_t *surf, int *indexes) {
+static void ParseFace(const dsurface_t *ds, const drawVert_t *verts, int numPoints, msurface_t *surf, int *srcIndexes,
+					  int numIndexes) {
 	int i, j;
 	srfSurfaceFace_t *cv;
-	int numPoints, numIndexes;
+	int *indexes;
 	int lightmapNum;
+	float lightmapX, lightmapY;
 	int sfaceSize, ofsIndexes;
+	// static const int idx_pattern[] = {2, 3, 4, 3, 5, 4};
+	// static const int idx_pattern2[] = {5, 4, 3, 2, 3, 4};
 
 	lightmapNum = LittleLong(ds->lightmapNum);
-
-	// get fog volume
-	surf->fogIndex = LittleLong(ds->fogNum) + 1;
-
-	// get shader value
-	surf->shader = ShaderForShaderNum(ds->shaderNum, lightmapNum);
-	if (r_singleShader->integer && !surf->shader->isSky) {
-		surf->shader = tr.defaultShader;
+	if (lightmapNum >= 0 && tr.mergeLightmaps) {
+		lightmapNum = R_GetLightmapCoords(lightmapNum, &lightmapX, &lightmapY);
+	} else {
+		lightmapX = lightmapY = 0.0f;
 	}
 
-	numPoints = LittleLong(ds->numVerts);
+	tr.lightmapOffset[0] = lightmapX;
+	tr.lightmapOffset[1] = lightmapY;
+
+	// get shader value
+	surf->shader = ShaderForShaderNum(LittleLong(ds->shaderNum), lightmapNum);
+
 	if (numPoints > MAX_FACE_POINTS) {
 		ri.Printf(PRINT_WARNING, "WARNING: MAX_FACE_POINTS exceeded: %i\n", numPoints);
 		numPoints = MAX_FACE_POINTS;
 		surf->shader = tr.defaultShader;
 	}
 
-	numIndexes = LittleLong(ds->numIndexes);
-
 	// create the srfSurfaceFace_t
-	sfaceSize = (int)(intptr_t) & ((srfSurfaceFace_t *)0)->points[numPoints];
+	sfaceSize = sizeof(*cv) - sizeof(cv->points) + sizeof(cv->points[0]) * numPoints;
 	ofsIndexes = sfaceSize;
 	sfaceSize += sizeof(int) * numIndexes;
 
-	cv = (srfSurfaceFace_t *)ri.Hunk_Alloc(sfaceSize, h_low);
+	cv = ri.Hunk_Alloc(sfaceSize, h_low);
 	cv->surfaceType = SF_FACE;
 	cv->numPoints = numPoints;
 	cv->numIndices = numIndexes;
 	cv->ofsIndices = ofsIndexes;
 
-	verts += LittleLong(ds->firstVert);
 	for (i = 0; i < numPoints; i++) {
 		for (j = 0; j < 3; j++) {
 			cv->points[i][j] = LittleFloat(verts[i].xyz[j]);
@@ -347,20 +685,62 @@ static void ParseFace(dsurface_t *ds, drawVert_t *verts, msurface_t *surf, int *
 			cv->points[i][3 + j] = LittleFloat(verts[i].st[j]);
 			cv->points[i][5 + j] = LittleFloat(verts[i].lightmap[j]);
 		}
-		R_ColorShiftLightingBytes(verts[i].color, (byte *)&cv->points[i][7]);
+		R_ColorShiftLightingBytes(verts[i].color, (byte *)&cv->points[i][7], qtrue);
+		if (lightmapNum >= 0 && tr.mergeLightmaps) {
+			// adjust lightmap coords
+			cv->points[i][5] = cv->points[i][5] * tr.lightmapScale[0] + lightmapX;
+			cv->points[i][6] = cv->points[i][6] * tr.lightmapScale[1] + lightmapY;
+		}
 	}
 
-	indexes += LittleLong(ds->firstIndex);
+	indexes = (int *)((byte *)cv + cv->ofsIndices);
+
 	for (i = 0; i < numIndexes; i++) {
-		((int *)((byte *)cv + cv->ofsIndices))[i] = LittleLong(indexes[i]);
+		unsigned num = LittleLong(srcIndexes[i]);
+		if (num >= numPoints)
+			ri.Error(ERR_DROP, "%s: bad index", __func__);
+		indexes[i] = num;
+	}
+
+	// reorder certain indexes to avoid bug on intel gen 9.5 hardware/vulkan driver
+	// can be observed on lun3dm5 map
+	// if ( numIndexes >=6 && memcmp( indexes, idx_pattern, sizeof( idx_pattern ) ) == 0 ) {
+	//	memcpy( indexes, idx_pattern2, sizeof( idx_pattern2 ) );
+	//}
+
+	if (numIndexes >= 6) {
+		qsort_idx(indexes, (numIndexes / 3) - 1);
 	}
 
 	// take the plane information from the lightmap vector
 	for (i = 0; i < 3; i++) {
 		cv->plane.normal[i] = LittleFloat(ds->lightmapVecs[2][i]);
 	}
+
+#ifdef USE_PMLIGHT
+	if (surf->shader->numUnfoggedPasses && surf->shader->lightingStage >= 0) {
+		if (fabsf(cv->plane.normal[0]) < 0.01f && fabsf(cv->plane.normal[1]) < 0.01f &&
+			fabsf(cv->plane.normal[2]) < 0.01f) {
+			// Zero-normals case:
+			// might happen if surface contains multiple non-coplanar faces for terrain simulation
+			// like in 'Pyramid of the Magician', 'tvy-bench' or 'terrast' maps
+			// which results in non-working new per-pixel dynamic lighting.
+			// So we will try to regenerate normals and apply smooth shading
+			// for normals that is shared between multiple faces.
+			// It is not a big problem for incorrectly (negative) generated normals
+			// because it is unlikely for shared ones and will result in the same non-working lighting.
+			// Also we will NOT update existing face->plane.normal to avoid potential surface culling issues
+			GenerateNormals(cv);
+		}
+	}
+#endif
+
+	for (i = 0; i < 3; i++) {
+		cv->plane.normal[i] = R_ClampDenorm(cv->plane.normal[i]);
+	}
+
 	cv->plane.dist = DotProduct(cv->points[0], cv->plane.normal);
-	setPlaneSignbits(&cv->plane);
+	SetPlaneSignbits(&cv->plane);
 	cv->plane.type = PlaneTypeForNormal(cv->plane.normal);
 
 	surf->data = (surfaceType_t *)cv;
@@ -371,26 +751,29 @@ static void ParseFace(dsurface_t *ds, drawVert_t *verts, msurface_t *surf, int *
 ParseMesh
 ===============
 */
-static void ParseMesh(dsurface_t *ds, drawVert_t *verts, msurface_t *surf) {
+static void ParseMesh(const dsurface_t *ds, const drawVert_t *verts, int numVerts, msurface_t *surf) {
 	srfGridMesh_t *grid;
 	int i, j;
-	int width, height, numPoints;
+	unsigned width, height, numPoints;
 	drawVert_t points[MAX_PATCH_SIZE * MAX_PATCH_SIZE];
 	int lightmapNum;
+	float lightmapX, lightmapY;
 	vec3_t bounds[2];
 	vec3_t tmpVec;
 	static surfaceType_t skipData = SF_SKIP;
 
 	lightmapNum = LittleLong(ds->lightmapNum);
+	if (lightmapNum >= 0 && tr.mergeLightmaps) {
+		lightmapNum = R_GetLightmapCoords(lightmapNum, &lightmapX, &lightmapY);
+	} else {
+		lightmapX = lightmapY = 0.0f;
+	}
 
-	// get fog volume
-	surf->fogIndex = LittleLong(ds->fogNum) + 1;
+	tr.lightmapOffset[0] = lightmapX;
+	tr.lightmapOffset[1] = lightmapY;
 
 	// get shader value
-	surf->shader = ShaderForShaderNum(ds->shaderNum, lightmapNum);
-	if (r_singleShader->integer && !surf->shader->isSky) {
-		surf->shader = tr.defaultShader;
-	}
+	surf->shader = ShaderForShaderNum(LittleLong(ds->shaderNum), lightmapNum);
 
 	// we may have a nodraw surface, because they might still need to
 	// be around for movement clipping
@@ -402,18 +785,30 @@ static void ParseMesh(dsurface_t *ds, drawVert_t *verts, msurface_t *surf) {
 	width = LittleLong(ds->patchWidth);
 	height = LittleLong(ds->patchHeight);
 
-	verts += LittleLong(ds->firstVert);
+	// mirror CM_GeneratePatchCollide() checks
+	if (width <= 2 || height <= 2 || !(width & 1) || !(height & 1) || width > MAX_GRID_SIZE || height > MAX_GRID_SIZE ||
+		width * height > ARRAY_LEN(points))
+		ri.Error(ERR_DROP, "%s: bad patch size", __func__);
+
 	numPoints = width * height;
+	if (numPoints > numVerts)
+		ri.Error(ERR_DROP, "%s: verts out of range", __func__);
+
 	for (i = 0; i < numPoints; i++) {
 		for (j = 0; j < 3; j++) {
 			points[i].xyz[j] = LittleFloat(verts[i].xyz[j]);
-			points[i].normal[j] = LittleFloat(verts[i].normal[j]);
+			points[i].normal[j] = R_ClampDenorm(LittleFloat(verts[i].normal[j]));
 		}
 		for (j = 0; j < 2; j++) {
 			points[i].st[j] = LittleFloat(verts[i].st[j]);
 			points[i].lightmap[j] = LittleFloat(verts[i].lightmap[j]);
 		}
-		R_ColorShiftLightingBytes(verts[i].color, points[i].color);
+		R_ColorShiftLightingBytes(verts[i].color, points[i].color, qtrue);
+		if (lightmapNum >= 0 && tr.mergeLightmaps) {
+			// adjust lightmap coords
+			points[i].lightmap[0] = points[i].lightmap[0] * tr.lightmapScale[0] + lightmapX;
+			points[i].lightmap[1] = points[i].lightmap[1] * tr.lightmapScale[1] + lightmapY;
+		}
 	}
 
 	// pre-tesseleate
@@ -438,25 +833,27 @@ static void ParseMesh(dsurface_t *ds, drawVert_t *verts, msurface_t *surf) {
 ParseTriSurf
 ===============
 */
-static void ParseTriSurf(dsurface_t *ds, drawVert_t *verts, msurface_t *surf, int *indexes) {
+static void ParseTriSurf(const dsurface_t *ds, const drawVert_t *verts, int numVerts, msurface_t *surf, int *indexes,
+						 int numIndexes) {
 	srfTriangles_t *tri;
 	int i, j;
-	int numVerts, numIndexes;
+	int lightmapNum;
+	float lightmapX, lightmapY;
 
-	// get fog volume
-	surf->fogIndex = LittleLong(ds->fogNum) + 1;
-
-	// get shader
-	surf->shader = ShaderForShaderNum(ds->shaderNum, LIGHTMAP_BY_VERTEX);
-	if (r_singleShader->integer && !surf->shader->isSky) {
-		surf->shader = tr.defaultShader;
+	lightmapNum = LittleLong(ds->lightmapNum);
+	if (lightmapNum >= 0 && tr.mergeLightmaps) {
+		lightmapNum = R_GetLightmapCoords(lightmapNum, &lightmapX, &lightmapY);
+	} else {
+		lightmapX = lightmapY = 0.0f;
 	}
 
-	numVerts = LittleLong(ds->numVerts);
-	numIndexes = LittleLong(ds->numIndexes);
+	tr.lightmapOffset[0] = lightmapX;
+	tr.lightmapOffset[1] = lightmapY;
 
-	tri = (srfTriangles_t *)ri.Hunk_Alloc(
-		sizeof(*tri) + numVerts * sizeof(tri->verts[0]) + numIndexes * sizeof(tri->indexes[0]), h_low);
+	// get shader
+	surf->shader = ShaderForShaderNum(LittleLong(ds->shaderNum), LIGHTMAP_BY_VERTEX);
+
+	tri = ri.Hunk_Alloc(sizeof(*tri) + numVerts * sizeof(tri->verts[0]) + numIndexes * sizeof(tri->indexes[0]), h_low);
 	tri->surfaceType = SF_TRIANGLES;
 	tri->numVerts = numVerts;
 	tri->numIndexes = numIndexes;
@@ -466,16 +863,11 @@ static void ParseTriSurf(dsurface_t *ds, drawVert_t *verts, msurface_t *surf, in
 	surf->data = (surfaceType_t *)tri;
 
 	// copy vertexes
-	// ClearBounds( tri->bounds[0], tri->bounds[1] );
-
-	tri->bounds[0][0] = tri->bounds[0][1] = tri->bounds[0][2] = 99999;
-	tri->bounds[1][0] = tri->bounds[1][1] = tri->bounds[1][2] = -99999;
-
-	verts += LittleLong(ds->firstVert);
+	ClearBounds(tri->bounds[0], tri->bounds[1]);
 	for (i = 0; i < numVerts; i++) {
 		for (j = 0; j < 3; j++) {
 			tri->verts[i].xyz[j] = LittleFloat(verts[i].xyz[j]);
-			tri->verts[i].normal[j] = LittleFloat(verts[i].normal[j]);
+			tri->verts[i].normal[j] = R_ClampDenorm(LittleFloat(verts[i].normal[j]));
 		}
 		AddPointToBounds(tri->verts[i].xyz, tri->bounds[0], tri->bounds[1]);
 		for (j = 0; j < 2; j++) {
@@ -483,11 +875,15 @@ static void ParseTriSurf(dsurface_t *ds, drawVert_t *verts, msurface_t *surf, in
 			tri->verts[i].lightmap[j] = LittleFloat(verts[i].lightmap[j]);
 		}
 
-		R_ColorShiftLightingBytes(verts[i].color, tri->verts[i].color);
+		R_ColorShiftLightingBytes(verts[i].color, tri->verts[i].color, qtrue);
+		if (lightmapNum >= 0 && tr.mergeLightmaps) {
+			// adjust lightmap coords
+			tri->verts[i].lightmap[0] = tri->verts[i].lightmap[0] * tr.lightmapScale[0] + lightmapX;
+			tri->verts[i].lightmap[1] = tri->verts[i].lightmap[1] * tr.lightmapScale[1] + lightmapY;
+		}
 	}
 
 	// copy indexes
-	indexes += LittleLong(ds->firstIndex);
 	for (i = 0; i < numIndexes; i++) {
 		tri->indexes[i] = LittleLong(indexes[i]);
 		if (tri->indexes[i] < 0 || tri->indexes[i] >= numVerts) {
@@ -501,20 +897,14 @@ static void ParseTriSurf(dsurface_t *ds, drawVert_t *verts, msurface_t *surf, in
 ParseFlare
 ===============
 */
-static void ParseFlare(dsurface_t *ds, drawVert_t *verts, msurface_t *surf, int *indexes) {
+static void ParseFlare(const dsurface_t *ds, msurface_t *surf) {
 	srfFlare_t *flare;
 	int i;
 
-	// get fog volume
-	surf->fogIndex = LittleLong(ds->fogNum) + 1;
-
 	// get shader
-	surf->shader = ShaderForShaderNum(ds->shaderNum, LIGHTMAP_BY_VERTEX);
-	if (r_singleShader->integer && !surf->shader->isSky) {
-		surf->shader = tr.defaultShader;
-	}
+	surf->shader = ShaderForShaderNum(LittleLong(ds->shaderNum), LIGHTMAP_BY_VERTEX);
 
-	flare = (srfFlare_t *)ri.Hunk_Alloc(sizeof(*flare), h_low);
+	flare = ri.Hunk_Alloc(sizeof(*flare), h_low);
 	flare->surfaceType = SF_FLARE;
 
 	surf->data = (surfaceType_t *)flare;
@@ -522,7 +912,7 @@ static void ParseFlare(dsurface_t *ds, drawVert_t *verts, msurface_t *surf, int 
 	for (i = 0; i < 3; i++) {
 		flare->origin[i] = LittleFloat(ds->lightmapOrigin[i]);
 		flare->color[i] = LittleFloat(ds->lightmapVecs[0][i]);
-		flare->normal[i] = LittleFloat(ds->lightmapVecs[2][i]);
+		flare->normal[i] = R_ClampDenorm(LittleFloat(ds->lightmapVecs[2][i]));
 	}
 }
 
@@ -530,10 +920,10 @@ static void ParseFlare(dsurface_t *ds, drawVert_t *verts, msurface_t *surf, int 
 =================
 R_MergedWidthPoints
 
-returns true if there are grid points merged on a width edge
+returns qtrue if there are grid points merged on a width edge
 =================
 */
-static int R_MergedWidthPoints(srfGridMesh_t *grid, int offset) {
+static qboolean R_MergedWidthPoints(const srfGridMesh_t *grid, int offset) {
 	int i, j;
 
 	for (i = 1; i < grid->width - 1; i++) {
@@ -554,10 +944,10 @@ static int R_MergedWidthPoints(srfGridMesh_t *grid, int offset) {
 =================
 R_MergedHeightPoints
 
-returns true if there are grid points merged on a height edge
+returns qtrue if there are grid points merged on a height edge
 =================
 */
-static int R_MergedHeightPoints(srfGridMesh_t *grid, int offset) {
+static qboolean R_MergedHeightPoints(const srfGridMesh_t *grid, int offset) {
 	int i, j;
 
 	for (i = 1; i < grid->height - 1; i++) {
@@ -816,7 +1206,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 						continue;
 					//
 					// ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
-					// insert column into grid2 right after after column l
+					// insert column into grid2 right after column l
 					if (m)
 						row = grid2->height - 1;
 					else
@@ -824,7 +1214,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 					grid2 = R_GridInsertColumn(grid2, l + 1, row, grid1->verts[k + 1 + offset1].xyz,
 											   grid1->widthLodError[k + 1]);
 					grid2->lodStitched = qfalse;
-					s_worldData.surfaces[grid2num].data = (surfaceType_t *)(void *)grid2;
+					s_worldData.surfaces[grid2num].data = (void *)grid2;
 					return qtrue;
 				}
 			}
@@ -862,7 +1252,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 						continue;
 					//
 					// ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
-					// insert row into grid2 right after after row l
+					// insert row into grid2 right after row l
 					if (m)
 						column = grid2->width - 1;
 					else
@@ -870,7 +1260,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 					grid2 = R_GridInsertRow(grid2, l + 1, column, grid1->verts[k + 1 + offset1].xyz,
 											grid1->widthLodError[k + 1]);
 					grid2->lodStitched = qfalse;
-					s_worldData.surfaces[grid2num].data = (surfaceType_t *)(void *)grid2;
+					s_worldData.surfaces[grid2num].data = (void *)grid2;
 					return qtrue;
 				}
 			}
@@ -919,7 +1309,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 						continue;
 					//
 					// ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
-					// insert column into grid2 right after after column l
+					// insert column into grid2 right after column l
 					if (m)
 						row = grid2->height - 1;
 					else
@@ -927,7 +1317,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 					grid2 = R_GridInsertColumn(grid2, l + 1, row, grid1->verts[grid1->width * (k + 1) + offset1].xyz,
 											   grid1->heightLodError[k + 1]);
 					grid2->lodStitched = qfalse;
-					s_worldData.surfaces[grid2num].data = (surfaceType_t *)(void *)grid2;
+					s_worldData.surfaces[grid2num].data = (void *)grid2;
 					return qtrue;
 				}
 			}
@@ -965,7 +1355,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 						continue;
 					//
 					// ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
-					// insert row into grid2 right after after row l
+					// insert row into grid2 right after row l
 					if (m)
 						column = grid2->width - 1;
 					else
@@ -973,7 +1363,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 					grid2 = R_GridInsertRow(grid2, l + 1, column, grid1->verts[grid1->width * (k + 1) + offset1].xyz,
 											grid1->heightLodError[k + 1]);
 					grid2->lodStitched = qfalse;
-					s_worldData.surfaces[grid2num].data = (surfaceType_t *)(void *)grid2;
+					s_worldData.surfaces[grid2num].data = (void *)grid2;
 					return qtrue;
 				}
 			}
@@ -991,7 +1381,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 
 			for (m = 0; m < 2; m++) {
 
-				if (grid2->width >= MAX_GRID_SIZE)
+				if (!grid2 || grid2->width >= MAX_GRID_SIZE)
 					break;
 				if (m)
 					offset2 = (grid2->height - 1) * grid2->width;
@@ -1023,7 +1413,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 						continue;
 					//
 					// ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
-					// insert column into grid2 right after after column l
+					// insert column into grid2 right after column l
 					if (m)
 						row = grid2->height - 1;
 					else
@@ -1031,13 +1421,13 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 					grid2 = R_GridInsertColumn(grid2, l + 1, row, grid1->verts[k - 1 + offset1].xyz,
 											   grid1->widthLodError[k + 1]);
 					grid2->lodStitched = qfalse;
-					s_worldData.surfaces[grid2num].data = (surfaceType_t *)(void *)grid2;
+					s_worldData.surfaces[grid2num].data = (void *)grid2;
 					return qtrue;
 				}
 			}
 			for (m = 0; m < 2; m++) {
 
-				if (grid2->height >= MAX_GRID_SIZE)
+				if (!grid2 || grid2->height >= MAX_GRID_SIZE)
 					break;
 				if (m)
 					offset2 = grid2->width - 1;
@@ -1069,7 +1459,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 						continue;
 					//
 					// ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
-					// insert row into grid2 right after after row l
+					// insert row into grid2 right after row l
 					if (m)
 						column = grid2->width - 1;
 					else
@@ -1079,7 +1469,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 					if (!grid2)
 						break;
 					grid2->lodStitched = qfalse;
-					s_worldData.surfaces[grid2num].data = (surfaceType_t *)(void *)grid2;
+					s_worldData.surfaces[grid2num].data = (void *)grid2;
 					return qtrue;
 				}
 			}
@@ -1096,7 +1486,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 		for (k = grid1->height - 1; k > 1; k -= 2) {
 			for (m = 0; m < 2; m++) {
 
-				if (grid2->width >= MAX_GRID_SIZE)
+				if (!grid2 || grid2->width >= MAX_GRID_SIZE)
 					break;
 				if (m)
 					offset2 = (grid2->height - 1) * grid2->width;
@@ -1128,7 +1518,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 						continue;
 					//
 					// ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
-					// insert column into grid2 right after after column l
+					// insert column into grid2 right after column l
 					if (m)
 						row = grid2->height - 1;
 					else
@@ -1136,13 +1526,13 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 					grid2 = R_GridInsertColumn(grid2, l + 1, row, grid1->verts[grid1->width * (k - 1) + offset1].xyz,
 											   grid1->heightLodError[k + 1]);
 					grid2->lodStitched = qfalse;
-					s_worldData.surfaces[grid2num].data = (surfaceType_t *)(void *)grid2;
+					s_worldData.surfaces[grid2num].data = (void *)grid2;
 					return qtrue;
 				}
 			}
 			for (m = 0; m < 2; m++) {
 
-				if (grid2->height >= MAX_GRID_SIZE)
+				if (!grid2 || grid2->height >= MAX_GRID_SIZE)
 					break;
 				if (m)
 					offset2 = grid2->width - 1;
@@ -1174,7 +1564,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 						continue;
 					//
 					// ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
-					// insert row into grid2 right after after row l
+					// insert row into grid2 right after row l
 					if (m)
 						column = grid2->width - 1;
 					else
@@ -1182,7 +1572,7 @@ static int R_StitchPatches(int grid1num, int grid2num) {
 					grid2 = R_GridInsertRow(grid2, l + 1, column, grid1->verts[grid1->width * (k - 1) + offset1].xyz,
 											grid1->heightLodError[k + 1]);
 					grid2->lodStitched = qfalse;
-					s_worldData.surfaces[grid2num].data = (surfaceType_t *)(void *)grid2;
+					s_worldData.surfaces[grid2num].data = (void *)grid2;
 					return qtrue;
 				}
 			}
@@ -1197,7 +1587,7 @@ R_TryStitchPatch
 
 This function will try to stitch patches in the same LoD group together for the highest LoD.
 
-Only single missing vertice cracks will be fixed.
+Only single missing vertex cracks will be fixed.
 
 Vertices will be joined at the patch side a crack is first found, at the other side
 of the patch (on the same row or column) the vertices will not be joined and cracks
@@ -1271,7 +1661,7 @@ R_MovePatchSurfacesToHunk
 ===============
 */
 static void R_MovePatchSurfacesToHunk(void) {
-	int i, size;
+	int i, j, k, n, size;
 	srfGridMesh_t *grid, *hunkgrid;
 
 	for (i = 0; i < s_worldData.numsurfaces; i++) {
@@ -1281,19 +1671,27 @@ static void R_MovePatchSurfacesToHunk(void) {
 		if (grid->surfaceType != SF_GRID)
 			continue;
 		//
-		size = (grid->width * grid->height - 1) * sizeof(drawVert_t) + sizeof(*grid);
-		hunkgrid = (srfGridMesh_t *)ri.Hunk_Alloc(size, h_low);
-		memcpy(hunkgrid, grid, size);
+		n = grid->width * grid->height - 1;
+		size = n * sizeof(drawVert_t) + sizeof(*grid);
 
-		hunkgrid->widthLodError = (float *)ri.Hunk_Alloc(grid->width * 4, h_low);
-		memcpy(hunkgrid->widthLodError, grid->widthLodError, grid->width * 4);
+		for (j = 0; j < n; j++) {
+			for (k = 0; k < 3; k++) {
+				grid->verts[j].normal[k] = R_ClampDenorm(grid->verts[j].normal[k]);
+			}
+		}
 
-		hunkgrid->heightLodError = (float *)ri.Hunk_Alloc(grid->height * 4, h_low);
-		memcpy(hunkgrid->heightLodError, grid->heightLodError, grid->height * 4);
+		hunkgrid = ri.Hunk_Alloc(size, h_low);
+		Com_Memcpy(hunkgrid, grid, size);
+
+		hunkgrid->widthLodError = ri.Hunk_Alloc(grid->width * 4, h_low);
+		Com_Memcpy(hunkgrid->widthLodError, grid->widthLodError, grid->width * 4);
+
+		hunkgrid->heightLodError = ri.Hunk_Alloc(grid->height * 4, h_low);
+		Com_Memcpy(hunkgrid->heightLodError, grid->heightLodError, grid->height * 4);
 
 		R_FreeSurfaceGridMesh(grid);
 
-		s_worldData.surfaces[i].data = (surfaceType_t *)(void *)hunkgrid;
+		s_worldData.surfaces[i].data = (void *)hunkgrid;
 	}
 }
 
@@ -1302,13 +1700,14 @@ static void R_MovePatchSurfacesToHunk(void) {
 R_LoadSurfaces
 ===============
 */
-static void R_LoadSurfaces(lump_t *surfs, lump_t *verts, lump_t *indexLump) {
-	dsurface_t *in;
+static void R_LoadSurfaces(const lump_t *surfs, const lump_t *verts, const lump_t *indexLump) {
+	const dsurface_t *in;
 	msurface_t *out;
-	drawVert_t *dv;
+	const drawVert_t *dv;
 	int *indexes;
-	int count;
+	int count, totalVerts, totalIndexes;
 	int numFaces, numMeshes, numTriSurfs, numFlares;
+	unsigned firstVert, numVerts, firstIndex, numIndexes;
 	int i;
 
 	numFaces = 0;
@@ -1316,44 +1715,85 @@ static void R_LoadSurfaces(lump_t *surfs, lump_t *verts, lump_t *indexLump) {
 	numTriSurfs = 0;
 	numFlares = 0;
 
-	in = (dsurface_t *)(void *)(fileBase + surfs->fileofs);
+	in = (void *)(fileBase + surfs->fileofs);
 	if (surfs->filelen % sizeof(*in))
-		ri.Error(ERR_DROP, "LoadMap: funny lump size in %s", s_worldData.name);
+		ri.Error(ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name);
 	count = surfs->filelen / sizeof(*in);
 
-	dv = (drawVert_t *)(void *)(fileBase + verts->fileofs);
+	dv = (void *)(fileBase + verts->fileofs);
 	if (verts->filelen % sizeof(*dv))
-		ri.Error(ERR_DROP, "LoadMap: funny lump size in %s", s_worldData.name);
+		ri.Error(ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name);
+	totalVerts = verts->filelen / sizeof(*dv);
 
-	indexes = (int *)(void *)(fileBase + indexLump->fileofs);
+	indexes = (void *)(fileBase + indexLump->fileofs);
 	if (indexLump->filelen % sizeof(*indexes))
-		ri.Error(ERR_DROP, "LoadMap: funny lump size in %s", s_worldData.name);
+		ri.Error(ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name);
+	totalIndexes = indexLump->filelen / sizeof(*indexes);
 
-	out = (msurface_t *)ri.Hunk_Alloc(count * sizeof(*out), h_low);
+	out = ri.Hunk_Alloc(count * sizeof(*out), h_low);
 
 	s_worldData.surfaces = out;
 	s_worldData.numsurfaces = count;
 
+	// shut up compiler
+	firstVert = numVerts = 0;
+	firstIndex = numIndexes = 0;
+
 	for (i = 0; i < count; i++, in++, out++) {
-		switch (LittleLong(in->surfaceType)) {
+		unsigned type = LittleLong(in->surfaceType);
+		unsigned fogIndex;
+
+		if (type != MST_FLARE) {
+			firstVert = LittleLong(in->firstVert);
+			if (type == MST_PATCH)
+				numVerts = 0; // use patch size
+			else
+				numVerts = LittleLong(in->numVerts);
+			if ((uint64_t)firstVert + numVerts > totalVerts)
+				ri.Error(ERR_DROP, "%s: bad verts", __func__);
+
+			if (type != MST_PATCH) {
+				firstIndex = LittleLong(in->firstIndex);
+				numIndexes = LittleLong(in->numIndexes);
+				if ((uint64_t)firstIndex + numIndexes > totalIndexes)
+					ri.Error(ERR_DROP, "%s: bad indexes", __func__);
+
+				// don't allow partial triangles
+				if (numIndexes % 3) {
+					ri.Printf(PRINT_WARNING, "%s: odd number of indexes: %u\n", __func__, numIndexes);
+					numIndexes -= numIndexes % 3;
+				}
+			}
+		}
+
+		// get fog volume
+		fogIndex = LittleLong(in->fogNum) + 1U;
+		if (fogIndex >= s_worldData.numfogs) {
+			if (type != MST_FLARE)
+				ri.Printf(PRINT_WARNING, "%s: bad fog index: %u\n", __func__, fogIndex);
+			fogIndex = 0;
+		}
+		out->fogIndex = fogIndex;
+
+		switch (type) {
 		case MST_PATCH:
-			ParseMesh(in, dv, out);
+			ParseMesh(in, dv + firstVert, totalVerts - firstVert, out);
 			numMeshes++;
 			break;
 		case MST_TRIANGLE_SOUP:
-			ParseTriSurf(in, dv, out, indexes);
+			ParseTriSurf(in, dv + firstVert, numVerts, out, indexes + firstIndex, numIndexes);
 			numTriSurfs++;
 			break;
 		case MST_PLANAR:
-			ParseFace(in, dv, out, indexes);
+			ParseFace(in, dv + firstVert, numVerts, out, indexes + firstIndex, numIndexes);
 			numFaces++;
 			break;
 		case MST_FLARE:
-			ParseFlare(in, dv, out, indexes);
+			ParseFlare(in, out);
 			numFlares++;
 			break;
 		default:
-			ri.Error(ERR_DROP, "Bad surfaceType");
+			ri.Error(ERR_DROP, "%s: bad surfaceType: %u", __func__, type);
 		}
 	}
 
@@ -1376,45 +1816,49 @@ static void R_LoadSurfaces(lump_t *surfs, lump_t *verts, lump_t *indexLump) {
 R_LoadSubmodels
 =================
 */
-static void R_LoadSubmodels(lump_t *l) {
-	dmodel_t *in;
+static void R_LoadSubmodels(const lump_t *l) {
+	const dmodel_t *in;
 	bmodel_t *out;
 	int i, j, count;
+	unsigned firstSurface, numSurfaces;
 
-	ri.Printf(PRINT_DEVELOPER, "\n---R_LoadSubmodels---\n");
-
-	in = (dmodel_t *)(void *)(fileBase + l->fileofs);
+	in = (void *)(fileBase + l->fileofs);
 	if (l->filelen % sizeof(*in))
-		ri.Error(ERR_DROP, "LoadMap: funny lump size in %s", s_worldData.name);
+		ri.Error(ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name);
 	count = l->filelen / sizeof(*in);
 
-	s_worldData.bmodels = out = (bmodel_t *)ri.Hunk_Alloc(count * sizeof(*out), h_low);
+	s_worldData.bmodels = out = ri.Hunk_Alloc(count * sizeof(*out), h_low);
 
 	for (i = 0; i < count; i++, in++, out++) {
-		model_t *model = ri.Hunk_Alloc(sizeof(model_t), h_low);
-		assert(model != NULL); // this should never happen
+		model_t *model;
 
-		model->index = tr.numModels;
+		model = R_AllocModel();
+
+		if (model == NULL) {
+			ri.Error(ERR_DROP, "R_LoadSubmodels: R_AllocModel() failed");
+		}
+
 		model->type = MOD_BRUSH;
 		model->bmodel = out;
-		snprintf(model->name, sizeof(model->name), "*%d", i);
-
-		tr.models[tr.numModels] = model;
-
-		if (++tr.numModels == MAX_MOD_KNOWN) {
-			ri.Printf(PRINT_WARNING, "R_AllocModel: MAX_MOD_KNOWN.\n");
-		}
-		ri.Printf(PRINT_DEVELOPER, "Allocate Memory for %s model.\n", model->name);
+		Com_sprintf(model->name, sizeof(model->name), "*%d", i);
 
 		for (j = 0; j < 3; j++) {
 			out->bounds[0][j] = LittleFloat(in->mins[j]);
 			out->bounds[1][j] = LittleFloat(in->maxs[j]);
 		}
 
-		out->firstSurface = s_worldData.surfaces + LittleLong(in->firstSurface);
-		out->numSurfaces = LittleLong(in->numSurfaces);
+		firstSurface = LittleLong(in->firstSurface);
+		numSurfaces = LittleLong(in->numSurfaces);
+		if ((uint64_t)firstSurface + numSurfaces > s_worldData.numsurfaces) {
+			ri.Error(ERR_DROP, "%s: bad surfaces", __func__);
+		}
+
+		out->firstSurface = s_worldData.surfaces + firstSurface;
+		out->numSurfaces = numSurfaces;
 	}
 }
+
+//==================================================================
 
 /*
 =================
@@ -1422,8 +1866,10 @@ R_SetParent
 =================
 */
 static void R_SetParent(mnode_t *node, mnode_t *parent) {
+	if (node->parent)
+		ri.Error(ERR_DROP, "%s: cycle encountered", __func__);
 	node->parent = parent;
-	if (node->contents != -1)
+	if (node->contents != CONTENTS_NODE)
 		return;
 	R_SetParent(node->children[0], node);
 	R_SetParent(node->children[1], node);
@@ -1434,23 +1880,22 @@ static void R_SetParent(mnode_t *node, mnode_t *parent) {
 R_LoadNodesAndLeafs
 =================
 */
-static void R_LoadNodesAndLeafs(lump_t *nodeLump, lump_t *leafLump) {
-	int i, j, p;
-	dnode_t *in;
+static void R_LoadNodesAndLeafs(const lump_t *nodeLump, const lump_t *leafLump) {
+	int i, j;
+	unsigned p, firstmarksurface, nummarksurfaces;
+	const dnode_t *in;
 	dleaf_t *inLeaf;
 	mnode_t *out;
 	int numNodes, numLeafs;
 
-	ri.Printf(PRINT_DEVELOPER, "\n---R_LoadNodesAndLeafs---\n");
-
-	in = (dnode_t *)(void *)(fileBase + nodeLump->fileofs);
+	in = (void *)(fileBase + nodeLump->fileofs);
 	if (nodeLump->filelen % sizeof(dnode_t) || leafLump->filelen % sizeof(dleaf_t)) {
-		ri.Error(ERR_DROP, "LoadMap: funny lump size in %s", s_worldData.name);
+		ri.Error(ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name);
 	}
 	numNodes = nodeLump->filelen / sizeof(dnode_t);
 	numLeafs = leafLump->filelen / sizeof(dleaf_t);
 
-	out = (mnode_t *)ri.Hunk_Alloc((numNodes + numLeafs) * sizeof(*out), h_low);
+	out = ri.Hunk_Alloc((numNodes + numLeafs) * sizeof(*out), h_low);
 
 	s_worldData.nodes = out;
 	s_worldData.numnodes = numNodes + numLeafs;
@@ -1464,21 +1909,32 @@ static void R_LoadNodesAndLeafs(lump_t *nodeLump, lump_t *leafLump) {
 		}
 
 		p = LittleLong(in->planeNum);
+		if (p >= s_worldData.numplanes) {
+			ri.Error(ERR_DROP, "%s: bad planeNum", __func__);
+		}
 		out->plane = s_worldData.planes + p;
 
 		out->contents = CONTENTS_NODE; // differentiate from leafs
 
 		for (j = 0; j < 2; j++) {
 			p = LittleLong(in->children[j]);
-			if (p >= 0)
+			if (p & 0x80000000) {
+				p = ~p;
+				if (p >= numLeafs) {
+					ri.Error(ERR_DROP, "%s: bad leaf", __func__);
+				}
+				out->children[j] = s_worldData.nodes + numNodes + p;
+			} else {
+				if (p >= numNodes) {
+					ri.Error(ERR_DROP, "%s: bad node", __func__);
+				}
 				out->children[j] = s_worldData.nodes + p;
-			else
-				out->children[j] = s_worldData.nodes + numNodes + (-1 - p);
+			}
 		}
 	}
 
 	// load leafs
-	inLeaf = (dleaf_t *)(void *)(fileBase + leafLump->fileofs);
+	inLeaf = (void *)(fileBase + leafLump->fileofs);
 	for (i = 0; i < numLeafs; i++, inLeaf++, out++) {
 		for (j = 0; j < 3; j++) {
 			out->mins[j] = LittleLong(inLeaf->mins[j]);
@@ -1486,39 +1942,52 @@ static void R_LoadNodesAndLeafs(lump_t *nodeLump, lump_t *leafLump) {
 		}
 
 		out->cluster = LittleLong(inLeaf->cluster);
+		if (out->cluster + 1U > INT_MAX - 63U)
+			Com_Error(ERR_DROP, "%s: bad cluster", __func__);
+
 		out->area = LittleLong(inLeaf->area);
+		if (out->area + 1U > MAX_MAP_AREAS)
+			Com_Error(ERR_DROP, "%s: bad area", __func__);
 
 		if (out->cluster >= s_worldData.numClusters) {
 			s_worldData.numClusters = out->cluster + 1;
 		}
 
-		out->firstmarksurface = s_worldData.marksurfaces + LittleLong(inLeaf->firstLeafSurface);
-		out->nummarksurfaces = LittleLong(inLeaf->numLeafSurfaces);
+		firstmarksurface = LittleLong(inLeaf->firstLeafSurface);
+		nummarksurfaces = LittleLong(inLeaf->numLeafSurfaces);
+		if ((uint64_t)firstmarksurface + nummarksurfaces > s_worldData.nummarksurfaces) {
+			ri.Error(ERR_DROP, "%s: bad marksurfaces", __func__);
+		}
+
+		out->firstmarksurface = s_worldData.marksurfaces + firstmarksurface;
+		out->nummarksurfaces = nummarksurfaces;
 	}
 
-	// chain decendants
+	// chain descendants
 	R_SetParent(s_worldData.nodes, NULL);
 }
+
+//=============================================================================
 
 /*
 =================
 R_LoadShaders
 =================
 */
-static void R_LoadShaders(lump_t *l) {
+static void R_LoadShaders(const lump_t *l) {
 	int i, count;
 	dshader_t *in, *out;
 
-	in = (dshader_t *)(void *)(fileBase + l->fileofs);
+	in = (void *)(fileBase + l->fileofs);
 	if (l->filelen % sizeof(*in))
-		ri.Error(ERR_DROP, "LoadMap: funny lump size in %s", s_worldData.name);
+		ri.Error(ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name);
 	count = l->filelen / sizeof(*in);
-	out = (dshader_t *)ri.Hunk_Alloc(count * sizeof(*out), h_low);
+	out = ri.Hunk_Alloc(count * sizeof(*out), h_low);
 
 	s_worldData.shaders = out;
 	s_worldData.numShaders = count;
 
-	memcpy(out, in, count * sizeof(*out));
+	Com_Memcpy(out, in, count * sizeof(*out));
 
 	for (i = 0; i < count; i++) {
 		out[i].surfaceFlags = LittleLong(out[i].surfaceFlags);
@@ -1531,23 +2000,29 @@ static void R_LoadShaders(lump_t *l) {
 R_LoadMarksurfaces
 =================
 */
-static void R_LoadMarksurfaces(lump_t *l) {
-	int i, j, count;
+static void R_LoadMarksurfaces(const lump_t *l) {
+	int i, count;
+	int *in;
 	msurface_t **out;
-	int *in = (int *)(void *)(fileBase + l->fileofs);
 
-	ri.Printf(PRINT_DEVELOPER, "\n---R_LoadMarksurfaces---\n");
-
+	in = (void *)(fileBase + l->fileofs);
 	if (l->filelen % sizeof(*in))
-		ri.Error(ERR_DROP, "LoadMap: funny lump size in %s", s_worldData.name);
+		ri.Error(ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name);
 	count = l->filelen / sizeof(*in);
-	out = (msurface_t **)ri.Hunk_Alloc(count * sizeof(*out), h_low);
+	out = ri.Hunk_Alloc(count * sizeof(*out), h_low);
 
 	s_worldData.marksurfaces = out;
 	s_worldData.nummarksurfaces = count;
 
 	for (i = 0; i < count; i++) {
-		j = LittleLong(in[i]);
+		unsigned j = LittleLong(in[i]);
+		if (j >= s_worldData.numsurfaces) {
+			if (j == 0xFFFFFFFF) {
+				j = 0; // fix for ut43_azurea_b1 map
+			} else {
+				ri.Error(ERR_DROP, "%s: bad surface", __func__);
+			}
+		}
 		out[i] = s_worldData.surfaces + j;
 	}
 }
@@ -1557,18 +2032,18 @@ static void R_LoadMarksurfaces(lump_t *l) {
 R_LoadPlanes
 =================
 */
-static void R_LoadPlanes(lump_t *l) {
+static void R_LoadPlanes(const lump_t *l) {
 	int i, j;
 	cplane_t *out;
-	dplane_t *in;
+	const dplane_t *in;
 	int count;
 	int bits;
 
-	in = (dplane_t *)(void *)(fileBase + l->fileofs);
+	in = (void *)(fileBase + l->fileofs);
 	if (l->filelen % sizeof(*in))
-		ri.Error(ERR_DROP, "LoadMap: funny lump size in %s", s_worldData.name);
+		ri.Error(ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name);
 	count = l->filelen / sizeof(*in);
-	out = (cplane_t *)ri.Hunk_Alloc(count * 2 * sizeof(*out), h_low);
+	out = ri.Hunk_Alloc(count * 2 * sizeof(*out), h_low);
 
 	s_worldData.planes = out;
 	s_worldData.numplanes = count;
@@ -1590,49 +2065,63 @@ static void R_LoadPlanes(lump_t *l) {
 
 /*
 =================
-R_LoadFogs
-
+R_PreLoadFogs
 =================
 */
-static void R_LoadFogs(lump_t *l, lump_t *brushesLump, lump_t *sidesLump) {
-	int i;
+static void R_PreLoadFogs(const lump_t *l) {
+	if (l->filelen % sizeof(dfog_t)) {
+		tr.numFogs = 0;
+	} else {
+		tr.numFogs = l->filelen / sizeof(dfog_t);
+	}
+}
+
+/*
+=================
+R_LoadFogs
+=================
+*/
+static void R_LoadFogs(const lump_t *l, const lump_t *brushesLump, const lump_t *sidesLump) {
+	int i, j, n;
 	fog_t *out;
-	dfog_t *fogs;
-	dbrush_t *brushes, *brush;
-	dbrushside_t *sides;
+	const dfog_t *fogs;
+	const dbrush_t *brushes, *brush;
+	const dbrushside_t *sides;
 	int count, brushesCount, sidesCount;
-	int sideNum;
-	int planeNum;
+	unsigned sideNum, planeNum, firstSide;
 	shader_t *shader;
 	float d;
-	int firstSide;
+	vec3_t fogColor;
 
-	fogs = (dfog_t *)(void *)(fileBase + l->fileofs);
+	fogs = (void *)(fileBase + l->fileofs);
 	if (l->filelen % sizeof(*fogs)) {
-		ri.Error(ERR_DROP, "LoadMap: funny lump size in %s", s_worldData.name);
+		ri.Error(ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name);
 	}
 	count = l->filelen / sizeof(*fogs);
 
-	// create fog strucutres for them
+	// create fog structures for them
 	s_worldData.numfogs = count + 1;
-	s_worldData.fogs = (fog_t *)ri.Hunk_Alloc(s_worldData.numfogs * sizeof(*out), h_low);
+	s_worldData.fogs = ri.Hunk_Alloc(s_worldData.numfogs * sizeof(*out), h_low);
 	out = s_worldData.fogs + 1;
 
 	if (!count) {
 		return;
 	}
 
-	brushes = (dbrush_t *)(void *)(fileBase + brushesLump->fileofs);
+	brushes = (void *)(fileBase + brushesLump->fileofs);
 	if (brushesLump->filelen % sizeof(*brushes)) {
-		ri.Error(ERR_DROP, "LoadMap: funny lump size in %s", s_worldData.name);
+		ri.Error(ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name);
 	}
 	brushesCount = brushesLump->filelen / sizeof(*brushes);
 
-	sides = (dbrushside_t *)(void *)(fileBase + sidesLump->fileofs);
+	sides = (void *)(fileBase + sidesLump->fileofs);
 	if (sidesLump->filelen % sizeof(*sides)) {
-		ri.Error(ERR_DROP, "LoadMap: funny lump size in %s", s_worldData.name);
+		ri.Error(ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name);
 	}
 	sidesCount = sidesLump->filelen / sizeof(*sides);
+	if (sidesCount < 6) {
+		ri.Error(ERR_DROP, "%s(): sides lump too short in %s", __func__, s_worldData.name);
+	}
 
 	for (i = 0; i < count; i++, fogs++) {
 		out->originalBrushNumber = LittleLong(fogs->brushNum);
@@ -1644,44 +2133,43 @@ static void R_LoadFogs(lump_t *l, lump_t *brushesLump, lump_t *sidesLump) {
 
 		firstSide = LittleLong(brush->firstSide);
 
-		if ((unsigned)firstSide > sidesCount - 6) {
+		if (firstSide > sidesCount - 6) {
 			ri.Error(ERR_DROP, "fog brush sideNumber out of range");
 		}
 
 		// brushes are always sorted with the axial sides first
-		sideNum = firstSide + 0;
-		planeNum = LittleLong(sides[sideNum].planeNum);
-		out->bounds[0][0] = -s_worldData.planes[planeNum].dist;
-
-		sideNum = firstSide + 1;
-		planeNum = LittleLong(sides[sideNum].planeNum);
-		out->bounds[1][0] = s_worldData.planes[planeNum].dist;
-
-		sideNum = firstSide + 2;
-		planeNum = LittleLong(sides[sideNum].planeNum);
-		out->bounds[0][1] = -s_worldData.planes[planeNum].dist;
-
-		sideNum = firstSide + 3;
-		planeNum = LittleLong(sides[sideNum].planeNum);
-		out->bounds[1][1] = s_worldData.planes[planeNum].dist;
-
-		sideNum = firstSide + 4;
-		planeNum = LittleLong(sides[sideNum].planeNum);
-		out->bounds[0][2] = -s_worldData.planes[planeNum].dist;
-
-		sideNum = firstSide + 5;
-		planeNum = LittleLong(sides[sideNum].planeNum);
-		out->bounds[1][2] = s_worldData.planes[planeNum].dist;
+		for (j = 0; j < 6; j++) {
+			sideNum = firstSide + j;
+			planeNum = LittleLong(sides[sideNum].planeNum);
+			if (planeNum >= s_worldData.numplanes) {
+				ri.Error(ERR_DROP, "fog brush planeNum out of range");
+			}
+			d = s_worldData.planes[planeNum].dist;
+			out->bounds[j & 1][j >> 1] = (j & 1) ? d : -d;
+		}
 
 		// get information from the shader for fog parameters
 		shader = R_FindShader(fogs->shader, LIGHTMAP_NONE, qtrue);
 
+		VectorCopy(shader->fogParms.color, fogColor);
+
+		if (r_mapGreyScale->value > 0) {
+			float luminance;
+			luminance = LUMA(fogColor[0], fogColor[1], fogColor[2]);
+			fogColor[0] = LERP(fogColor[0], luminance, r_mapGreyScale->value);
+			fogColor[1] = LERP(fogColor[1], luminance, r_mapGreyScale->value);
+			fogColor[2] = LERP(fogColor[2], luminance, r_mapGreyScale->value);
+		}
+
 		out->parms = shader->fogParms;
 
-		out->colorRGBA[0] = shader->fogParms.color[0] * tr.identityLight * 255;
-		out->colorRGBA[1] = shader->fogParms.color[1] * tr.identityLight * 255;
-		out->colorRGBA[2] = shader->fogParms.color[2] * tr.identityLight * 255;
-		out->colorRGBA[3] = 255;
+		out->colorInt.rgba[0] = (fogColor[0] * tr.identityLight) * 255.0f;
+		out->colorInt.rgba[1] = (fogColor[1] * tr.identityLight) * 255.0f;
+		out->colorInt.rgba[2] = (fogColor[2] * tr.identityLight) * 255.0f;
+		out->colorInt.rgba[3] = 255;
+
+		for (n = 0; n < 4; n++)
+			out->color[n] = (float)out->colorInt.rgba[n] / 255.0f;
 
 		d = shader->fogParms.depthForOpaque < 1 ? 1 : shader->fogParms.depthForOpaque;
 		out->tcScale = 1.0f / (d * 8);
@@ -1692,26 +2180,43 @@ static void R_LoadFogs(lump_t *l, lump_t *brushesLump, lump_t *sidesLump) {
 		if (sideNum == -1) {
 			out->hasSurface = qfalse;
 		} else {
-			out->hasSurface = qtrue;
-			planeNum = LittleLong(sides[firstSide + sideNum].planeNum);
-			VectorSubtract(vec3_origin, s_worldData.planes[planeNum].normal, out->surface);
-			out->surface[3] = -s_worldData.planes[planeNum].dist;
+			if (sideNum >= sidesCount - firstSide) {
+				ri.Printf(PRINT_WARNING, "bad fog side offset\n");
+				out->hasSurface = qfalse;
+			} else {
+				out->hasSurface = qtrue;
+				planeNum = LittleLong(sides[firstSide + sideNum].planeNum);
+				if (planeNum >= s_worldData.numplanes) {
+					ri.Error(ERR_DROP, "fog brush planeNum out of range");
+				}
+				VectorSubtract(vec3_origin, s_worldData.planes[planeNum].normal, out->surface);
+				out->surface[3] = -s_worldData.planes[planeNum].dist;
+			}
 		}
 
 		out++;
 	}
 }
 
-static void R_LoadLightGrid(lump_t *l) {
+/*
+================
+R_LoadLightGrid
+================
+*/
+static void R_LoadLightGrid(const lump_t *l) {
 	int i;
 	vec3_t maxs;
-	int numGridPoints;
+	unsigned bounds[3];
+	unsigned numGridPoints;
 	world_t *w;
 	float *wMins, *wMaxs;
 
-	ri.Printf(PRINT_DEVELOPER, "\n---R_LoadLightGrid---\n");
-
 	w = &s_worldData;
+
+	if (!l->filelen) {
+		w->lightGridData = NULL;
+		return;
+	}
 
 	w->lightGridInverseSize[0] = 1.0f / w->lightGridSize[0];
 	w->lightGridInverseSize[1] = 1.0f / w->lightGridSize[1];
@@ -1723,53 +2228,62 @@ static void R_LoadLightGrid(lump_t *l) {
 	for (i = 0; i < 3; i++) {
 		w->lightGridOrigin[i] = w->lightGridSize[i] * ceil(wMins[i] / w->lightGridSize[i]);
 		maxs[i] = w->lightGridSize[i] * floor(wMaxs[i] / w->lightGridSize[i]);
-		w->lightGridBounds[i] = (maxs[i] - w->lightGridOrigin[i]) / w->lightGridSize[i] + 1;
+		bounds[i] = (maxs[i] - w->lightGridOrigin[i]) / w->lightGridSize[i] + 1;
 	}
 
-	numGridPoints = w->lightGridBounds[0] * w->lightGridBounds[1] * w->lightGridBounds[2];
+	if ((uint64_t)bounds[0] * bounds[1] > INT_MAX || (uint64_t)bounds[0] * bounds[1] * bounds[2] > INT_MAX) {
+		ri.Printf(PRINT_WARNING, "WARNING: bad light grid bounds\n");
+		w->lightGridData = NULL;
+		return;
+	}
 
-	if (l->filelen != numGridPoints * 8) {
+	numGridPoints = bounds[0] * bounds[1] * bounds[2];
+
+	if (l->filelen % 8 || l->filelen / 8 != numGridPoints) {
 		ri.Printf(PRINT_WARNING, "WARNING: light grid mismatch\n");
 		w->lightGridData = NULL;
 		return;
 	}
 
-	w->lightGridData = (byte *)ri.Hunk_Alloc(l->filelen, h_low);
-	memcpy(w->lightGridData, (void *)(fileBase + l->fileofs), l->filelen);
+	for (i = 0; i < 3; i++) {
+		w->lightGridBounds[i] = bounds[i];
+	}
+
+	w->lightGridData = ri.Hunk_Alloc(l->filelen, h_low);
+	Com_Memcpy(w->lightGridData, (void *)(fileBase + l->fileofs), l->filelen);
 
 	// deal with overbright bits
 	for (i = 0; i < numGridPoints; i++) {
-		R_ColorShiftLightingBytes(&w->lightGridData[i * 8], &w->lightGridData[i * 8]);
-		R_ColorShiftLightingBytes(&w->lightGridData[i * 8 + 3], &w->lightGridData[i * 8 + 3]);
+		R_ColorShiftLightingBytes(&w->lightGridData[i * 8], &w->lightGridData[i * 8], qfalse);
+		R_ColorShiftLightingBytes(&w->lightGridData[i * 8 + 3], &w->lightGridData[i * 8 + 3], qfalse);
 	}
 }
 
-void RE_RemapShader(const char *oldShader, const char *newShader, const char *timeOffset);
-
-static void R_LoadEntities(lump_t *l) {
-	const char *p;
-	const char *token;
-	const char *s;
+/*
+================
+R_LoadEntities
+================
+*/
+static void R_LoadEntities(const lump_t *l) {
+	const char *p, *token, *s;
 	char keyname[MAX_TOKEN_CHARS];
 	char value[MAX_TOKEN_CHARS];
 	world_t *w;
-
-	ri.Printf(PRINT_DEVELOPER, "\n---R_LoadEntities---\n");
 
 	w = &s_worldData;
 	w->lightGridSize[0] = 64;
 	w->lightGridSize[1] = 64;
 	w->lightGridSize[2] = 128;
 
-	p = (char *)(fileBase + l->fileofs);
-
 	// store for reference by the cgame
-	w->entityString = (char *)ri.Hunk_Alloc(l->filelen + 1, h_low);
-	strcpy(w->entityString, p);
+	w->entityString = ri.Hunk_Alloc(l->filelen + 1, h_low);
+	memcpy(w->entityString, fileBase + l->fileofs, l->filelen);
+	w->entityString[l->filelen] = 0;
 	w->entityParsePoint = w->entityString;
 
+	p = w->entityString;
 	token = COM_ParseExt(&p, qtrue);
-	if (!*token || *token != '{') {
+	if (*token != '{') {
 		return;
 	}
 
@@ -1799,8 +2313,8 @@ static void R_LoadEntities(lump_t *l) {
 				ri.Printf(PRINT_WARNING, "WARNING: no semi colon in vertexshaderremap '%s'\n", value);
 				break;
 			}
-			*vs++ = 0;
-			if (r_vertexLight->integer) {
+			*vs++ = '\0';
+			if (r_vertexLight->integer && tr.vertexLightingAllowed) {
 				RE_RemapShader(value, s, "0");
 			}
 			continue;
@@ -1813,26 +2327,39 @@ static void R_LoadEntities(lump_t *l) {
 				ri.Printf(PRINT_WARNING, "WARNING: no semi colon in shaderremap '%s'\n", value);
 				break;
 			}
-			*vs++ = 0;
+			*vs++ = '\0';
 			RE_RemapShader(value, s, "0");
 			continue;
 		}
 		// check for a different grid size
 		if (!Q_stricmp(keyname, "gridsize")) {
-			sscanf(value, "%f %f %f", &w->lightGridSize[0], &w->lightGridSize[1], &w->lightGridSize[2]);
+			vec3_t gridSize;
+			if (sscanf(value, "%f %f %f", &gridSize[0], &gridSize[1], &gridSize[2]) == 3 && isfinite(gridSize[0]) &&
+				isfinite(gridSize[1]) && isfinite(gridSize[2]) && gridSize[0] > 0 && gridSize[1] > 0 &&
+				gridSize[2] > 0) {
+				VectorCopy(gridSize, w->lightGridSize);
+			}
 			continue;
 		}
 	}
 }
 
+/*
+=================
+RE_GetEntityToken
+=================
+*/
 qboolean RE_GetEntityToken(char *buffer, int size) {
-	const char *s = COM_ParseExt(&s_worldData.entityParsePoint, qtrue);
+	const char *s;
+
+	s = COM_Parse(&s_worldData.entityParsePoint);
 	Q_strncpyz(buffer, s, size);
-	if (!s_worldData.entityParsePoint || !s[0]) {
+	if (!s_worldData.entityParsePoint && !s[0]) {
 		s_worldData.entityParsePoint = s_worldData.entityString;
 		return qfalse;
+	} else {
+		return qtrue;
 	}
-	return qtrue;
 }
 
 /*
@@ -1848,7 +2375,8 @@ static void R_LoadWorldSun(void) {
 		const shader_t *shader = s_worldData.surfaces[i].shader;
 		if (shader->remappedShader)
 			shader = shader->remappedShader;
-		if ((shader->isSky || (shader->surfaceFlags & SURF_SKY)) && shader->sun.type > (sun ? sun->type : SHADER_SUN_NONE))
+		if ((shader->isSky || (shader->surfaceFlags & SURF_SKY)) &&
+			shader->sun.type > (sun ? sun->type : SHADER_SUN_NONE))
 			sun = &shader->sun;
 	}
 
@@ -1866,15 +2394,18 @@ RE_LoadWorldMap
 Called directly from cgame
 =================
 */
-
 void RE_LoadWorldMap(const char *name) {
 	int i;
+	int32_t size;
 	dheader_t *header;
-	void *buffer;
+	union {
+		byte *b;
+		void *v;
+	} buffer;
 	byte *startMarker;
 
 	if (tr.worldMapLoaded) {
-		ri.Error(ERR_DROP, "ERROR: attempted to redundantly load world map\n");
+		ri.Error(ERR_DROP, "ERROR: attempted to redundantly load world map");
 	}
 
 	// set default sun direction to be used if it isn't
@@ -1885,40 +2416,56 @@ void RE_LoadWorldMap(const char *name) {
 
 	VectorNormalize(tr.sunDirection);
 
-	// load it
-	ri.FS_ReadFile(name, &buffer);
-	if (!buffer) {
-		ri.Error(ERR_DROP, "RE_LoadWorldMap: %s not found", name);
+	tr.worldMapLoaded = qtrue;
+
+	size = ri.FS_ReadFile(name, &buffer.v);
+	if (!buffer.b) {
+		ri.Error(ERR_DROP, "%s: couldn't load %s", __func__, name);
 	}
+	if (size < sizeof(dheader_t)) {
+		ri.Error(ERR_DROP, "%s: %s has truncated header", __func__, name);
+	}
+
+	tr.mapLoading = qtrue;
 
 	// clear tr.world so if the level fails to load, the next
 	// try will not look at the partially loaded version
 	tr.world = NULL;
 
-	memset(&s_worldData, 0, sizeof(s_worldData));
+	Com_Memset(&s_worldData, 0, sizeof(s_worldData));
 	Q_strncpyz(s_worldData.name, name, sizeof(s_worldData.name));
 
-	Q_strncpyz(s_worldData.baseName, R_SkipPath(s_worldData.name), sizeof(s_worldData.name));
-	R_StripExtension(s_worldData.baseName, s_worldData.baseName, sizeof(s_worldData.baseName));
+	Q_strncpyz(s_worldData.baseName, COM_SkipPath(s_worldData.name), sizeof(s_worldData.name));
+	COM_StripExtension(s_worldData.baseName, s_worldData.baseName, sizeof(s_worldData.baseName));
 
-	startMarker = (byte *)ri.Hunk_Alloc(0, h_low);
+	startMarker = ri.Hunk_Alloc(0, h_low);
+	c_gridVerts = 0;
 
-	header = (dheader_t *)buffer;
+	header = (dheader_t *)buffer.b;
 	fileBase = (byte *)header;
-
-	i = LittleLong(header->version);
-	if (i != BSP_VERSION) {
-		ri.Error(ERR_DROP, "RE_LoadWorldMap: %s has wrong version number (%i should be %i)", name, i, BSP_VERSION);
-	}
 
 	// swap all the lumps
 	for (i = 0; i < sizeof(dheader_t) / 4; i++) {
-		((int *)header)[i] = LittleLong(((int *)header)[i]);
+		((int32_t *)header)[i] = LittleLong(((int32_t *)header)[i]);
+	}
+
+	if (header->version != BSP_VERSION) {
+		ri.Error(ERR_DROP, "%s: %s has wrong version number (%i should be %i)", __func__, name, header->version,
+				 BSP_VERSION);
+	}
+
+	for (i = 0; i < HEADER_LUMPS; i++) {
+		uint32_t ofs = header->lumps[i].fileofs;
+		uint32_t len = header->lumps[i].filelen;
+		if ((uint64_t)ofs + len > size) {
+			ri.Error(ERR_DROP, "%s: %s has wrong lump[%i] size/offset", __func__, name, i);
+		}
 	}
 
 	// load into heap
-	R_LoadShaders(&header->lumps[LUMP_SHADERS]);
 	R_LoadLightmaps(&header->lumps[LUMP_LIGHTMAPS]);
+	R_PreLoadFogs(&header->lumps[LUMP_FOGS]);
+	R_LoadShaders(&header->lumps[LUMP_SHADERS]);
 	R_LoadPlanes(&header->lumps[LUMP_PLANES]);
 	R_LoadFogs(&header->lumps[LUMP_FOGS], &header->lumps[LUMP_BRUSHES], &header->lumps[LUMP_BRUSHSIDES]);
 	R_LoadSurfaces(&header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES]);
@@ -1930,10 +2477,16 @@ void RE_LoadWorldMap(const char *name) {
 	R_LoadLightGrid(&header->lumps[LUMP_LIGHTGRID]);
 	R_LoadWorldSun();
 
-	s_worldData.dataSize = (unsigned char *)ri.Hunk_Alloc(0, h_low) - startMarker;
+#ifdef USE_VBO
+	R_BuildWorldVBO(s_worldData.surfaces, s_worldData.numsurfaces);
+#endif
+
+	tr.mapLoading = qfalse;
+
+	s_worldData.dataSize = (byte *)ri.Hunk_Alloc(0, h_low) - startMarker;
 
 	// only set tr.world now that we know the entire level has loaded properly
 	tr.world = &s_worldData;
-	tr.worldMapLoaded = qtrue;
-	ri.FS_FreeFile(buffer);
+
+	ri.FS_FreeFile(buffer.v);
 }

@@ -15,21 +15,16 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
-along with Foobar; if not, write to the Free Software
+along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 // tr_shade_calc.c
 
-#include "matrix_multiplication.h"
-#include "ref_import.h"
-#include "tr_backend.h"
-#include "tr_fog.h"
-#include "tr_globals.h"
 #include "tr_local.h"
-
+// -EC-: avoid using ri.ftol
 #define WAVEVALUE(table, base, amplitude, phase, freq)                                                                 \
-	((base) + table[(int)((((phase) + tess.shaderTime * (freq)) * FUNCTABLE_SIZE)) & FUNCTABLE_MASK] * (amplitude))
+	((base) + table[(int64_t)((((phase) + tess.shaderTime * (freq)) * FUNCTABLE_SIZE)) & FUNCTABLE_MASK] * (amplitude))
 
 static float *TableForFunc(genFunc_t func) {
 	switch (func) {
@@ -48,7 +43,7 @@ static float *TableForFunc(genFunc_t func) {
 		break;
 	}
 
-	ri.Error(ERR_DROP, "TableForFunc called with invalid function '%d' in shader '%s'\n", func, tess.shader->name);
+	ri.Error(ERR_DROP, "TableForFunc called with invalid function '%d' in shader '%s'", func, tess.shader->name);
 	return NULL;
 }
 
@@ -82,7 +77,7 @@ static float EvalWaveFormClamped(const waveForm_t *wf) {
 /*
 ** RB_CalcStretchTexCoords
 */
-void RB_CalcStretchTexCoords(const waveForm_t *wf, float *st) {
+void RB_CalcStretchTexCoords(const waveForm_t *wf, float *src, float *dst) {
 	float p;
 	texModInfo_t tmi;
 
@@ -96,7 +91,7 @@ void RB_CalcStretchTexCoords(const waveForm_t *wf, float *st) {
 	tmi.matrix[1][1] = p;
 	tmi.translate[1] = 0.5f - 0.5f * p;
 
-	RB_CalcTransformTexCoords(&tmi, st);
+	RB_CalcTransformTexCoords(&tmi, src, dst);
 }
 
 /*
@@ -110,7 +105,6 @@ DEFORMATIONS
 /*
 ========================
 RB_CalcDeformVertexes
-
 ========================
 */
 static void RB_CalcDeformVertexes(deformStage_t *ds) {
@@ -178,27 +172,26 @@ static void RB_CalcDeformNormals(deformStage_t *ds) {
 							 tess.shaderTime * ds->deformationWave.frequency);
 		normal[2] += ds->deformationWave.amplitude * scale;
 
-		VectorNorm(normal);
+		VectorNormalizeFast(normal);
 	}
 }
 
 /*
 ========================
 RB_CalcBulgeVertexes
-
 ========================
 */
 static void RB_CalcBulgeVertexes(deformStage_t *ds) {
 	int i;
-	const float *st = (const float *)tess.texCoords[0];
+	const float *st = (const float *)tess.texCoords[0][0];
 	float *xyz = (float *)tess.xyz;
 	float *normal = (float *)tess.normal;
-	float now;
+	double now;
 
-	now = backEnd.refdef.rd.time * ds->bulgeSpeed * 0.001f;
+	now = backEnd.refdef.floatTime * ds->bulgeSpeed;
 
-	for (i = 0; i < tess.numVertexes; i++, xyz += 4, st += 4, normal += 4) {
-		int off;
+	for (i = 0; i < tess.numVertexes; i++, xyz += 4, st += 2, normal += 4) {
+		int64_t off;
 		float scale;
 
 		off = (float)(FUNCTABLE_SIZE / (M_PI * 2)) * (st[0] * ds->bulgeWidth + now);
@@ -250,7 +243,7 @@ static void DeformText(const char *text) {
 	vec3_t origin, width, height;
 	int len;
 	int ch;
-	byte color[4];
+	vkColor_t color;
 	float bottom, top;
 	vec3_t mid;
 
@@ -282,14 +275,14 @@ static void DeformText(const char *text) {
 	VectorScale(width, height[2] * -0.75f, width);
 
 	// determine the starting position
-	len = (int)strlen(text);
+	len = strlen(text);
 	VectorMA(origin, (len - 1), width, origin);
 
 	// clear the shader indexes
 	tess.numIndexes = 0;
 	tess.numVertexes = 0;
 
-	color[0] = color[1] = color[2] = color[3] = 255;
+	color.u32 = ~0U;
 
 	// draw each character
 	for (i = 0; i < len; i++) {
@@ -328,7 +321,7 @@ static void GlobalVectorToLocal(const vec3_t in, vec3_t out) {
 =====================
 AutospriteDeform
 
-Assuming all the triangles for this shader are independant
+Assuming all the triangles for this shader are independent
 quads, rebuild them as forward facing sprites
 =====================
 */
@@ -342,10 +335,10 @@ static void AutospriteDeform(void) {
 	vec3_t leftDir, upDir;
 
 	if (tess.numVertexes & 3) {
-		ri.Printf(PRINT_WARNING, "Autosprite shader %s had odd vertex count", tess.shader->name);
+		ri.Printf(PRINT_WARNING, "Autosprite shader %s had odd vertex count\n", tess.shader->name);
 	}
 	if (tess.numIndexes != (tess.numVertexes >> 2) * 6) {
-		ri.Printf(PRINT_WARNING, "Autosprite shader %s had odd index count", tess.shader->name);
+		ri.Printf(PRINT_WARNING, "Autosprite shader %s had odd index count\n", tess.shader->name);
 	}
 
 	oldVerts = tess.numVertexes;
@@ -374,7 +367,7 @@ static void AutospriteDeform(void) {
 		VectorScale(leftDir, radius, left);
 		VectorScale(upDir, radius, up);
 
-		if (backEnd.viewParms.isMirror) {
+		if (backEnd.viewParms.portalView == PV_MIRROR) {
 			VectorSubtract(vec3_origin, left, left);
 		}
 
@@ -402,7 +395,7 @@ Autosprite2Deform
 Autosprite2 will pivot a rectangular quad along the center of its long axis
 =====================
 */
-int edgeVerts[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+static const unsigned int edgeVerts[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
 
 static void Autosprite2Deform(void) {
 	int i, j, k;
@@ -411,10 +404,10 @@ static void Autosprite2Deform(void) {
 	vec3_t forward;
 
 	if (tess.numVertexes & 3) {
-		ri.Printf(PRINT_WARNING, "Autosprite2 shader %s had odd vertex count", tess.shader->name);
+		ri.Printf(PRINT_WARNING, "Autosprite2 shader %s had odd vertex count\n", tess.shader->name);
 	}
 	if (tess.numIndexes != (tess.numVertexes >> 2) * 6) {
-		ri.Printf(PRINT_WARNING, "Autosprite2 shader %s had odd index count", tess.shader->name);
+		ri.Printf(PRINT_WARNING, "Autosprite2 shader %s had odd index count\n", tess.shader->name);
 	}
 
 	if (backEnd.currentEntity != &tr.worldEntity) {
@@ -489,8 +482,8 @@ static void Autosprite2Deform(void) {
 			// we need to see which direction this edge
 			// is used to determine direction of projection
 			for (k = 0; k < 5; k++) {
-				if ((int)tess.indexes[indexes + k] == i + edgeVerts[nums[j]][0] &&
-					(int)tess.indexes[indexes + k + 1] == i + edgeVerts[nums[j]][1]) {
+				if (tess.indexes[indexes + k] == i + edgeVerts[nums[j]][0] &&
+					tess.indexes[indexes + k + 1] == i + edgeVerts[nums[j]][1]) {
 					break;
 				}
 			}
@@ -551,7 +544,7 @@ void RB_DeformTessGeometry(void) {
 		case DEFORM_TEXT5:
 		case DEFORM_TEXT6:
 		case DEFORM_TEXT7:
-			DeformText(backEnd.refdef.rd.text[ds->deformation - DEFORM_TEXT0]);
+			DeformText(backEnd.refdef.text[ds->deformation - DEFORM_TEXT0]);
 			break;
 		}
 	}
@@ -565,41 +558,42 @@ COLORS
 ====================================================================
 */
 
-void RB_CalcColorFromEntity(unsigned char (*dstColors)[4]) {
-	if (backEnd.currentEntity) {
-		uint32_t i;
-		uint32_t nVerts = tess.numVertexes;
+/*
+** RB_CalcColorFromEntity
+*/
+void RB_CalcColorFromEntity(unsigned char *dstColors) {
+	uint32_t c, *pColors = (uint32_t *)dstColors;
+	int i;
 
-		unsigned char srColor[4];
+	if (!backEnd.currentEntity)
+		return;
 
-		memcpy(srColor, backEnd.currentEntity->e.shaderRGBA, 4);
-		for (i = 0; i < nVerts; i++) {
-			// dstColors[i][0]=backEnd.currentEntity->e.shaderRGBA[0];
-			// dstColors[i][1]=backEnd.currentEntity->e.shaderRGBA[1];
-			// dstColors[i][2]=backEnd.currentEntity->e.shaderRGBA[2];
-			// dstColors[i][3]=backEnd.currentEntity->e.shaderRGBA[3];
-			memcpy(dstColors[i], srColor, 4);
-		}
+	c = R_PackedColor(backEnd.currentEntity->e.shaderRGBA).u32;
+
+	for (i = 0; i < tess.numVertexes; i++, pColors++) {
+		*pColors = c;
 	}
 }
 
 /*
 ** RB_CalcColorFromOneMinusEntity
 */
-void RB_CalcColorFromOneMinusEntity(unsigned char (*dstColors)[4]) {
-	if (backEnd.currentEntity) {
-		unsigned char invModulate[4];
-		uint32_t nVerts = tess.numVertexes;
-		uint32_t i;
+void RB_CalcColorFromOneMinusEntity(unsigned char *dstColors) {
+	int i;
+	uint32_t *pColors = (uint32_t *)dstColors;
+	vkColor_t invModulate;
 
-		invModulate[0] = 255 - backEnd.currentEntity->e.shaderRGBA[0];
-		invModulate[1] = 255 - backEnd.currentEntity->e.shaderRGBA[1];
-		invModulate[2] = 255 - backEnd.currentEntity->e.shaderRGBA[2];
-		invModulate[3] = 255 - backEnd.currentEntity->e.shaderRGBA[3];
-		// this trashes alpha, but the AGEN block fixes it
-		for (i = 0; i < nVerts; i++) {
-			memcpy(dstColors[i], invModulate, 4);
-		}
+	if (!backEnd.currentEntity)
+		return;
+
+	invModulate.rgba[0] = 255 - backEnd.currentEntity->e.shaderRGBA[0];
+	invModulate.rgba[1] = 255 - backEnd.currentEntity->e.shaderRGBA[1];
+	invModulate.rgba[2] = 255 - backEnd.currentEntity->e.shaderRGBA[2];
+	invModulate.rgba[3] =
+		255 - backEnd.currentEntity->e.shaderRGBA[3]; // this trashes alpha, but the AGEN block fixes it
+
+	for (i = 0; i < tess.numVertexes; i++, pColors++) {
+		*pColors = invModulate.u32;
 	}
 }
 
@@ -637,62 +631,31 @@ void RB_CalcAlphaFromOneMinusEntity(unsigned char *dstColors) {
 
 /*
 ** RB_CalcWaveColor
-void RB_CalcWaveColor( const waveForm_t *wf, unsigned char *dstColors )
-{
-	int i;
-
-	float glow;
-	int *colors = ( int * ) dstColors;
-	uint8_t	color[4];
-
-
-	if ( wf->func == GF_NOISE ) {
-		glow = wf->base + R_NoiseGet4f( 0, 0, 0, ( tess.shaderTime + wf->phase ) * wf->frequency ) * wf->amplitude;
-	} else {
-		glow = EvalWaveForm( wf ) * tr.identityLight;
-	}
-
-	if ( glow < 0 ) {
-		glow = 0;
-	}
-	else if ( glow > 1 ) {
-		glow = 1;
-	}
-
-	int v =  255 * glow;
-	color[0] = color[1] = color[2] = v;
-	color[3] = 255;
-	v = *(int *)color;
-
-	for ( i = 0; i < tess.numVertexes; i++, colors++ )
-	{
-		*colors = v;
-	}
-}
 */
-
-void RB_CalcWaveColor(const waveForm_t *wf, unsigned char (*dstColors)[4]) {
+void RB_CalcWaveColor(const waveForm_t *wf, unsigned char *dstColors) {
+	int v, i;
 	float glow;
-	uint8_t color;
-	uint32_t i;
+	uint32_t *colors = (uint32_t *)dstColors;
+	vkColor_t color;
 
-	if (wf->func == GF_NOISE)
+	if (wf->func == GF_NOISE) {
 		glow = wf->base + R_NoiseGet4f(0, 0, 0, (tess.shaderTime + wf->phase) * wf->frequency) * wf->amplitude;
-	else
+	} else {
 		glow = EvalWaveForm(wf) * tr.identityLight;
+	}
 
-	if (glow < 0)
-		glow = 0;
-	else if (glow > 1)
-		glow = 1;
+	v = myftol(255 * glow);
 
-	color = glow * 255;
+	if (v < 0)
+		v = 0;
+	else if (v > 255)
+		v = 255;
 
-	for (i = 0; i < tess.numVertexes; i++) {
-		dstColors[i][0] = color;
-		dstColors[i][1] = color;
-		dstColors[i][2] = color;
-		dstColors[i][3] = 255;
+	color.rgba[0] = color.rgba[1] = color.rgba[2] = v;
+	color.rgba[3] = 255;
+
+	for (i = 0; i < tess.numVertexes; i++, colors++) {
+		*colors = color.u32;
 	}
 }
 
@@ -795,9 +758,9 @@ void RB_CalcFogTexCoords(float *st) {
 	float s, t;
 	float eyeT;
 	qboolean eyeOutside;
-	fog_t *fog;
+	const fog_t *fog;
 	vec3_t local;
-	vec4_t fogDistanceVector, fogDepthVector = {0};
+	vec4_t fogDistanceVector, fogDepthVector = {0, 0, 0, 0};
 
 	fog = tr.world->fogs + tess.fogNum;
 
@@ -868,11 +831,70 @@ void RB_CalcFogTexCoords(float *st) {
 }
 
 /*
-** RB_CalcEnvironmentTexCoords
+========================
+RB_CalcFogProgramParms
+========================
 */
-void RB_CalcEnvironmentTexCoords(float *st) {
+const fogProgramParms_t *RB_CalcFogProgramParms(void) {
+	static fogProgramParms_t parm;
+	const fog_t *fog;
+	vec3_t local;
+
+	Com_Memset(parm.fogDepthVector, 0, sizeof(parm.fogDepthVector));
+
+	fog = tr.world->fogs + tess.fogNum;
+
+	// all fogging distance is based on world Z units
+	VectorSubtract(backEnd.or.origin, backEnd.viewParms.or.origin, local);
+	parm.fogDistanceVector[0] = -backEnd.or.modelMatrix[2];
+	parm.fogDistanceVector[1] = -backEnd.or.modelMatrix[6];
+	parm.fogDistanceVector[2] = -backEnd.or.modelMatrix[10];
+	parm.fogDistanceVector[3] = DotProduct(local, backEnd.viewParms.or.axis[0]);
+
+	// scale the fog vectors based on the fog's thickness
+	parm.fogDistanceVector[0] *= fog->tcScale;
+	parm.fogDistanceVector[1] *= fog->tcScale;
+	parm.fogDistanceVector[2] *= fog->tcScale;
+	parm.fogDistanceVector[3] *= fog->tcScale;
+
+	// rotate the gradient vector for this orientation
+	if (fog->hasSurface) {
+		parm.fogDepthVector[0] = fog->surface[0] * backEnd.or.axis[0][0] + fog->surface[1] * backEnd.or
+																 .axis[0][1] + fog->surface[2] * backEnd.or.axis[0][2];
+		parm.fogDepthVector[1] = fog->surface[0] * backEnd.or.axis[1][0] + fog->surface[1] * backEnd.or
+																 .axis[1][1] + fog->surface[2] * backEnd.or.axis[1][2];
+		parm.fogDepthVector[2] = fog->surface[0] * backEnd.or.axis[2][0] + fog->surface[1] * backEnd.or
+																 .axis[2][1] + fog->surface[2] * backEnd.or.axis[2][2];
+		parm.fogDepthVector[3] = -fog->surface[3] + DotProduct(backEnd.or.origin, fog->surface);
+
+		parm.eyeT = DotProduct(backEnd.or.viewOrigin, parm.fogDepthVector) + parm.fogDepthVector[3];
+	} else {
+		parm.eyeT = 1.0f; // non-surface fog always has eye inside
+	}
+
+	// see if the viewpoint is outside
+	// this is needed for clipping distance even for constant fog
+
+	if (parm.eyeT < 0) {
+		parm.eyeOutside = qtrue;
+	} else {
+		parm.eyeOutside = qfalse;
+	}
+
+	parm.fogDistanceVector[3] += 1.0 / 512;
+	parm.fogColor = fog->color;
+
+	return &parm;
+}
+
+/*
+========================
+RB_CalcEnvironmentTexCoordsFPscr
+========================
+*/
+static void RB_CalcEnvironmentTexCoordsFPscr(float *st) {
 	int i;
-	float *v, *normal;
+	const float *v, *normal;
 	vec3_t viewer, reflected;
 	float d;
 
@@ -881,98 +903,176 @@ void RB_CalcEnvironmentTexCoords(float *st) {
 
 	for (i = 0; i < tess.numVertexes; i++, v += 4, normal += 4, st += 2) {
 		VectorSubtract(backEnd.or.viewOrigin, v, viewer);
-		VectorNorm(viewer);
+		VectorNormalizeFast(viewer);
 
 		d = DotProduct(normal, viewer);
 
-		reflected[0] = normal[0] * 2.0f * d - viewer[0];
-		reflected[1] = normal[1] * 2.0f * d - viewer[1];
-		reflected[2] = normal[2] * 2.0f * d - viewer[2];
+		reflected[1] = normal[1] * 2 * d - viewer[1];
+		reflected[2] = normal[2] * 2 * d - viewer[2];
 
-		st[0] = 0.5f + reflected[1] * 0.5f;
-		st[1] = 0.5f - reflected[2] * 0.5f;
+		st[0] = 0.5 - reflected[1] * 0.5;
+		st[1] = 0.5 + reflected[2] * 0.5;
+	}
+}
+
+/*
+========================
+RB_CalcEnvironmentTexCoordsFP
+
+Special version for first-person models, borrowed from OpenArena
+========================
+*/
+void RB_CalcEnvironmentTexCoordsFP(float *st, int screenMap) {
+	int i;
+	const float *v, *normal;
+	vec3_t viewer, reflected, where, why, who; // what
+	float d;
+
+	if (!backEnd.currentEntity || (backEnd.currentEntity->e.renderfx & RF_FIRST_PERSON) == 0) {
+		RB_CalcEnvironmentTexCoords(st);
+		return;
+	}
+
+	if (screenMap && backEnd.viewParms.frameSceneNum == 1) {
+		RB_CalcEnvironmentTexCoordsFPscr(st);
+		return;
+	}
+
+	v = tess.xyz[0];
+	normal = tess.normal[0];
+
+	for (i = 0; i < tess.numVertexes; i++, v += 4, normal += 4, st += 2) {
+		// VectorSubtract( backEnd.or.axis[0], v, what );
+		VectorSubtract(backEnd.or.axis[1], v, why);
+		VectorSubtract(backEnd.or.axis[2], v, who);
+
+		VectorSubtract(backEnd.or.origin, v, where);
+		VectorSubtract(backEnd.or.viewOrigin, v, viewer);
+
+		VectorNormalizeFast(viewer);
+		VectorNormalizeFast(where);
+		// VectorNormalizeFast( what );
+		VectorNormalizeFast(why);
+		VectorNormalizeFast(who);
+
+		d = DotProduct(normal, viewer);
+
+		// reflected[0] = normal[0]*2*d - viewer[0] - (where[0] * 5) + (what[0] * 4);
+		reflected[1] = normal[1] * 2 * d - viewer[1] - (where[1] * 5) + (why[1] * 4);
+		reflected[2] = normal[2] * 2 * d - viewer[2] - (where[2] * 5) + (who[2] * 4);
+
+		st[0] = 0.33 + reflected[1] * 0.33;
+		st[1] = 0.33 - reflected[2] * 0.33;
+	}
+}
+
+/*
+** RB_CalcEnvironmentTexCoords
+*/
+void RB_CalcEnvironmentTexCoords(float *st) {
+	int i;
+	const float *v, *normal;
+	vec3_t viewer, reflected;
+	float d;
+
+	v = tess.xyz[0];
+	normal = tess.normal[0];
+
+	for (i = 0; i < tess.numVertexes; i++, v += 4, normal += 4, st += 2) {
+		VectorSubtract(backEnd.or.viewOrigin, v, viewer);
+		VectorNormalizeFast(viewer);
+
+		d = DotProduct(normal, viewer);
+
+		// reflected[0] = normal[0]*2*d - viewer[0];
+		reflected[1] = normal[1] * 2 * d - viewer[1];
+		reflected[2] = normal[2] * 2 * d - viewer[2];
+
+		st[0] = 0.5 + reflected[1] * 0.5;
+		st[1] = 0.5 - reflected[2] * 0.5;
 	}
 }
 
 /*
 ** RB_CalcTurbulentTexCoords
 */
-void RB_CalcTurbulentTexCoords(const waveForm_t *wf, float *st) {
+void RB_CalcTurbulentTexCoords(const waveForm_t *wf, float *src, float *dst) {
 	int i;
-	float now;
+	double now; // -EC- set to double
 
 	now = (wf->phase + tess.shaderTime * wf->frequency);
 
-	for (i = 0; i < tess.numVertexes; i++, st += 2) {
-		float s = st[0];
-		float t = st[1];
-
-		st[0] =
-			s + tr.sinTable[((int)(((tess.xyz[i][0] + tess.xyz[i][2]) * 1.0 / 128 * 0.125 + now) * FUNCTABLE_SIZE)) &
-							(FUNCTABLE_MASK)] *
-					wf->amplitude;
-		st[1] =
-			t + tr.sinTable[((int)((tess.xyz[i][1] * 1.0 / 128 * 0.125 + now) * FUNCTABLE_SIZE)) & (FUNCTABLE_MASK)] *
-					wf->amplitude;
+	for (i = 0; i < tess.numVertexes; i++, dst += 2, src += 2) {
+		dst[0] =
+			src[0] +
+			tr.sinTable[((int64_t)(((tess.xyz[i][0] + tess.xyz[i][2]) * 1.0 / 128 * 0.125 + now) * FUNCTABLE_SIZE)) &
+						(FUNCTABLE_MASK)] *
+				wf->amplitude;
+		dst[1] =
+			src[1] +
+			tr.sinTable[((int64_t)((tess.xyz[i][1] * 1.0 / 128 * 0.125 + now) * FUNCTABLE_SIZE)) & (FUNCTABLE_MASK)] *
+				wf->amplitude;
 	}
 }
 
 /*
 ** RB_CalcScaleTexCoords
 */
-void RB_CalcScaleTexCoords(const float scale[2], float *st) {
+void RB_CalcScaleTexCoords(const float scale[2], float *src, float *dst) {
 	int i;
 
-	for (i = 0; i < tess.numVertexes; i++, st += 2) {
-		st[0] *= scale[0];
-		st[1] *= scale[1];
+	for (i = 0; i < tess.numVertexes; i++, dst += 2, src += 2) {
+		dst[0] = src[0] * scale[0];
+		dst[1] = src[1] * scale[1];
 	}
 }
 
 /*
 ** RB_CalcScrollTexCoords
 */
-void RB_CalcScrollTexCoords(const float scrollSpeed[2], float *st) {
+void RB_CalcScrollTexCoords(const float scrollSpeed[2], float *src, float *dst) {
 	int i;
-	float timeScale = tess.shaderTime;
-	float adjustedScrollS, adjustedScrollT;
+	double timeScale;						 // -EC-: set to double
+	double adjustedScrollS, adjustedScrollT; // -EC-: set to double
 
-	adjustedScrollS = scrollSpeed[0] * timeScale;
-	adjustedScrollT = scrollSpeed[1] * timeScale;
+	timeScale = tess.shaderTime;
+
+	adjustedScrollS = (double)scrollSpeed[0] * timeScale;
+	adjustedScrollT = (double)scrollSpeed[1] * timeScale;
 
 	// clamp so coordinates don't continuously get larger, causing problems
 	// with hardware limits
 	adjustedScrollS = adjustedScrollS - floor(adjustedScrollS);
 	adjustedScrollT = adjustedScrollT - floor(adjustedScrollT);
 
-	for (i = 0; i < tess.numVertexes; i++, st += 2) {
-		st[0] += adjustedScrollS;
-		st[1] += adjustedScrollT;
+	for (i = 0; i < tess.numVertexes; i++, dst += 2, src += 2) {
+		dst[0] = src[0] + adjustedScrollS;
+		dst[1] = src[1] + adjustedScrollT;
 	}
 }
 
 /*
 ** RB_CalcTransformTexCoords
 */
-void RB_CalcTransformTexCoords(const texModInfo_t *tmi, float *st) {
+void RB_CalcTransformTexCoords(const texModInfo_t *tmi, float *src, float *dst) {
 	int i;
 
-	for (i = 0; i < tess.numVertexes; i++, st += 2) {
-		float s = st[0];
-		float t = st[1];
+	for (i = 0; i < tess.numVertexes; i++, dst += 2, src += 2) {
+		const float s = src[0];
+		const float t = src[1];
 
-		st[0] = s * tmi->matrix[0][0] + t * tmi->matrix[1][0] + tmi->translate[0];
-		st[1] = s * tmi->matrix[0][1] + t * tmi->matrix[1][1] + tmi->translate[1];
+		dst[0] = s * tmi->matrix[0][0] + t * tmi->matrix[1][0] + tmi->translate[0];
+		dst[1] = s * tmi->matrix[0][1] + t * tmi->matrix[1][1] + tmi->translate[1];
 	}
 }
 
 /*
 ** RB_CalcRotateTexCoords
 */
-void RB_CalcRotateTexCoords(float degsPerSecond, float *st) {
-	float timeScale = tess.shaderTime;
-	float degs;
-	int index;
+void RB_CalcRotateTexCoords(float degsPerSecond, float *src, float *dst) {
+	double timeScale = tess.shaderTime; // -EC- set to double
+	double degs;						// -EC- set to double
+	int64_t index;
 	float sinValue, cosValue;
 	texModInfo_t tmi;
 
@@ -984,13 +1084,13 @@ void RB_CalcRotateTexCoords(float degsPerSecond, float *st) {
 
 	tmi.matrix[0][0] = cosValue;
 	tmi.matrix[1][0] = -sinValue;
-	tmi.translate[0] = 0.5f - 0.5f * cosValue + 0.5f * sinValue;
+	tmi.translate[0] = 0.5 - 0.5 * cosValue + 0.5 * sinValue;
 
 	tmi.matrix[0][1] = sinValue;
 	tmi.matrix[1][1] = cosValue;
-	tmi.translate[1] = 0.5f - 0.5f * sinValue - 0.5f * cosValue;
+	tmi.translate[1] = 0.5 - 0.5 * sinValue - 0.5 * cosValue;
 
-	RB_CalcTransformTexCoords(&tmi, st);
+	RB_CalcTransformTexCoords(&tmi, src, dst);
 }
 
 /*
@@ -1002,7 +1102,7 @@ vec3_t lightOrigin = {-960, 1980, 96}; // FIXME: track dynamically
 
 void RB_CalcSpecularAlpha(unsigned char *alphas) {
 	int i;
-	float *v, *normal;
+	const float *v, *normal;
 	vec3_t viewer, reflected;
 	float l, d;
 	int b;
@@ -1020,7 +1120,7 @@ void RB_CalcSpecularAlpha(unsigned char *alphas) {
 
 		VectorSubtract(lightOrigin, v, lightDir);
 		//		ilength = Q_rsqrt( DotProduct( lightDir, lightDir ) );
-		VectorNorm(lightDir);
+		VectorNormalizeFast(lightDir);
 
 		// calculate the specular color
 		d = DotProduct(normal, lightDir);
@@ -1033,7 +1133,7 @@ void RB_CalcSpecularAlpha(unsigned char *alphas) {
 		reflected[2] = normal[2] * 2 * d - lightDir[2];
 
 		VectorSubtract(backEnd.or.viewOrigin, v, viewer);
-		ilength = sqrtf(DotProduct(viewer, viewer));
+		ilength = Q_rsqrt(DotProduct(viewer, viewer));
 		l = DotProduct(reflected, viewer);
 		l *= ilength;
 
@@ -1053,120 +1153,57 @@ void RB_CalcSpecularAlpha(unsigned char *alphas) {
 }
 
 /*
+** RB_CalcDiffuseColor
+**
 ** The basic vertex lighting calc
 */
-void RB_CalcDiffuseColor(unsigned char (*colors)[4]) {
-	int i;
-	float *v, *normal;
+static void RB_CalcDiffuseColor_scalar(unsigned char *colors) {
+	int i, j;
+	float *normal;
 	float incoming;
-	trRefEntity_t *ent;
-	//	unsigned char	ambientLightRGBA[4];
+	const trRefEntity_t *ent;
+	int ambientLightInt;
 	vec3_t ambientLight;
 	vec3_t lightDir;
 	vec3_t directedLight;
 	int numVertexes;
-#if idppc_altivec
-	vector unsigned char vSel = (vector unsigned char)(0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00,
-													   0xff, 0x00, 0x00, 0x00, 0xff);
-	vector float ambientLightVec;
-	vector float directedLightVec;
-	vector float lightDirVec;
-	vector float normalVec0, normalVec1;
-	vector float incomingVec0, incomingVec1, incomingVec2;
-	vector float zero, jVec;
-	vector signed int jVecInt;
-	vector signed short jVecShort;
-	vector unsigned char jVecChar, normalPerm;
-#endif
 	ent = backEnd.currentEntity;
-	//	ambientLightRGBA[0] = ent->ambientLightRGBA[0];
-	//  ambientLightRGBA[1] = ent->ambientLightRGBA[1];
-	//	ambientLightRGBA[2] = ent->ambientLightRGBA[2];
-	//	ambientLightRGBA[3] = ent->ambientLightRGBA[3];
-
-#if idppc_altivec
-	// A lot of this could be simplified if we made sure
-	// entities light info was 16-byte aligned.
-	jVecChar = vec_lvsl(0, ent->ambientLight);
-	ambientLightVec = vec_ld(0, (vector float *)ent->ambientLight);
-	jVec = vec_ld(11, (vector float *)ent->ambientLight);
-	ambientLightVec = vec_perm(ambientLightVec, jVec, jVecChar);
-
-	jVecChar = vec_lvsl(0, ent->directedLight);
-	directedLightVec = vec_ld(0, (vector float *)ent->directedLight);
-	jVec = vec_ld(11, (vector float *)ent->directedLight);
-	directedLightVec = vec_perm(directedLightVec, jVec, jVecChar);
-
-	jVecChar = vec_lvsl(0, ent->lightDir);
-	lightDirVec = vec_ld(0, (vector float *)ent->lightDir);
-	jVec = vec_ld(11, (vector float *)ent->lightDir);
-	lightDirVec = vec_perm(lightDirVec, jVec, jVecChar);
-
-	zero = (vector float)vec_splat_s8(0);
-	VectorCopy(ent->lightDir, lightDir);
-#else
+	ambientLightInt = ent->ambientLightInt;
 	VectorCopy(ent->ambientLight, ambientLight);
 	VectorCopy(ent->directedLight, directedLight);
 	VectorCopy(ent->lightDir, lightDir);
-#endif
 
-	v = tess.xyz[0];
 	normal = tess.normal[0];
 
-#if idppc_altivec
-	normalPerm = vec_lvsl(0, normal);
-#endif
 	numVertexes = tess.numVertexes;
-	for (i = 0; i < numVertexes; i++, v += 4, normal += 4) {
-#if idppc_altivec
-		normalVec0 = vec_ld(0, (vector float *)normal);
-		normalVec1 = vec_ld(11, (vector float *)normal);
-		normalVec0 = vec_perm(normalVec0, normalVec1, normalPerm);
-		incomingVec0 = vec_madd(normalVec0, lightDirVec, zero);
-		incomingVec1 = vec_sld(incomingVec0, incomingVec0, 4);
-		incomingVec2 = vec_add(incomingVec0, incomingVec1);
-		incomingVec1 = vec_sld(incomingVec1, incomingVec1, 4);
-		incomingVec2 = vec_add(incomingVec2, incomingVec1);
-		incomingVec0 = vec_splat(incomingVec2, 0);
-		incomingVec0 = vec_max(incomingVec0, zero);
-		normalPerm = vec_lvsl(12, normal);
-		jVec = vec_madd(incomingVec0, directedLightVec, ambientLightVec);
-		jVecInt = vec_cts(jVec, 0);					 // RGBx
-		jVecShort = vec_pack(jVecInt, jVecInt);		 // RGBxRGBx
-		jVecChar = vec_packsu(jVecShort, jVecShort); // RGBxRGBxRGBxRGBx
-		jVecChar = vec_sel(jVecChar, vSel, vSel);	 // RGBARGBARGBARGBA replace alpha with 255
-		vec_ste((vector unsigned int)jVecChar, 0, (unsigned int *)&colors[i * 4]); // store color
-#else
-		int R, G, B;
+	for (i = 0; i < numVertexes; i++, normal += 4) {
 		incoming = DotProduct(normal, lightDir);
 		if (incoming <= 0) {
-			colors[i][0] = ent->ambientLightRGBA[0];
-			colors[i][1] = ent->ambientLightRGBA[1];
-			colors[i][2] = ent->ambientLightRGBA[2];
-			colors[i][3] = ent->ambientLightRGBA[3];
-
+			*(int *)&colors[i * 4] = ambientLightInt;
 			continue;
 		}
-
-		R = (int)(ambientLight[0] + incoming * directedLight[0]);
-		if (R > 255) {
-			R = 255;
+		j = myftol(ambientLight[0] + incoming * directedLight[0]);
+		if (j > 255) {
+			j = 255;
 		}
-		colors[i][0] = R;
+		colors[i * 4 + 0] = j;
 
-		G = (int)(ambientLight[1] + incoming * directedLight[1]);
-		if (G > 255) {
-			G = 255;
+		j = myftol(ambientLight[1] + incoming * directedLight[1]);
+		if (j > 255) {
+			j = 255;
 		}
-		colors[i][1] = G;
+		colors[i * 4 + 1] = j;
 
-		B = (int)(ambientLight[2] + incoming * directedLight[2]);
-		if (B > 255) {
-			B = 255;
+		j = myftol(ambientLight[2] + incoming * directedLight[2]);
+		if (j > 255) {
+			j = 255;
 		}
-		colors[i][2] = B;
+		colors[i * 4 + 2] = j;
 
-		colors[i][3] = 255;
-#endif
+		colors[i * 4 + 3] = 255;
 	}
+}
+
+void RB_CalcDiffuseColor(unsigned char *colors) {
+	RB_CalcDiffuseColor_scalar(colors);
 }

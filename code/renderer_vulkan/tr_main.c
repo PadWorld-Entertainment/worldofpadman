@@ -21,82 +21,267 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 // tr_main.c -- main control flow for each frame
 
-#include "tr_backend.h"
-#include "tr_cvar.h"
-#include "tr_globals.h"
 #include "tr_local.h"
-#include "tr_shader.h"
 
-#include "vk_shade_geometry.h"
+#include <string.h> // memcpy
 
-#include "matrix_multiplication.h"
-#include "ref_import.h"
-#include "vk_image.h"
+trGlobals_t tr;
 
-#include "tr_debuggraphics.h"
-#include "tr_portalplane.h"
-#include "tr_printmat.h"
+static const float s_flipMatrix[16] = {
+	// convert from our coordinate system (looking down X)
+	// to OpenGL's coordinate system (looking down -Z)
+	0, 0, -1, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1};
 
-backEndState_t backEnd;
+// entities that will have procedurally generated surfaces will just
+// point at this for their sorting surface
+static surfaceType_t entitySurface = SF_ENTITY;
 
-// x: 1x3
-// x^T: 3x1
-// mat: 3x3
-// out: 1*3
-// out = x * mat = (mat^T * x^T)^T
-static inline void R_LocalVecToWorld(const float in[3], const float mat[3][3], float out[3]) {
-	out[0] = in[0] * mat[0][0] + in[1] * mat[1][0] + in[2] * mat[2][0];
-	out[1] = in[0] * mat[0][1] + in[1] * mat[1][1] + in[2] * mat[2][1];
-	out[2] = in[0] * mat[0][2] + in[1] * mat[1][2] + in[2] * mat[2][2];
+/*
+=================
+R_CullLocalBox
+
+Returns CULL_IN, CULL_CLIP, or CULL_OUT
+=================
+*/
+int R_CullLocalBox(const vec3_t bounds[2]) {
+	int i, j;
+	vec3_t transformed[8];
+	float dists[8];
+	vec3_t v;
+	cplane_t *frust;
+	int anyBack;
+	int front, back;
+
+	if (r_nocull->integer) {
+		return CULL_CLIP;
+	}
+
+	// transform into world space
+	for (i = 0; i < 8; i++) {
+		v[0] = bounds[i & 1][0];
+		v[1] = bounds[(i >> 1) & 1][1];
+		v[2] = bounds[(i >> 2) & 1][2];
+
+		VectorCopy(tr.or.origin, transformed[i]);
+		VectorMA(transformed[i], v[0], tr.or.axis[0], transformed[i]);
+		VectorMA(transformed[i], v[1], tr.or.axis[1], transformed[i]);
+		VectorMA(transformed[i], v[2], tr.or.axis[2], transformed[i]);
+	}
+
+	// check against frustum planes
+	anyBack = 0;
+	for (i = 0; i < 4; i++) {
+		frust = &tr.viewParms.frustum[i];
+
+		front = back = 0;
+		for (j = 0; j < 8; j++) {
+			dists[j] = DotProduct(transformed[j], frust->normal);
+			if (dists[j] > frust->dist) {
+				front = 1;
+				if (back) {
+					break; // a point is in front
+				}
+			} else {
+				back = 1;
+			}
+		}
+		if (!front) {
+			// all points were behind one of the planes
+			return CULL_OUT;
+		}
+		anyBack |= back;
+	}
+
+	if (!anyBack) {
+		return CULL_IN; // completely inside frustum
+	}
+
+	return CULL_CLIP; // partially clipped
 }
 
 /*
-static void R_LocalNormalToWorld (const vec3_t local, const orientationr_t * const pRT, vec3_t world)
-{
-	world[0] = local[0] * pRT->axis[0][0] + local[1] * pRT->axis[1][0] + local[2] * pRT->axis[2][0];
-	world[1] = local[0] * pRT->axis[0][1] + local[1] * pRT->axis[1][1] + local[2] * pRT->axis[2][1];
-	world[2] = local[0] * pRT->axis[0][2] + local[1] * pRT->axis[1][2] + local[2] * pRT->axis[2][2];
-}
+** R_CullLocalPointAndRadius
 */
+int R_CullLocalPointAndRadius(const vec3_t pt, float radius) {
+	vec3_t transformed;
 
-// x: 1x3
-// x^T: 3x1
-// mat: 3x3
-// out: 1*3
-// out = (x * mat^T) = (mat * x^T)^T
-static inline void R_WorldVectorToLocal(const float in[3], const float mat[3][3], float out[3]) {
-	//	out[0] = DotProduct(in, mat[0]);
-	//	out[1] = DotProduct(in, mat[1]);
-	//	out[2] = DotProduct(in, mat[2]);
-	out[0] = in[0] * mat[0][0] + in[1] * mat[0][1] + in[2] * mat[0][2];
-	out[1] = in[0] * mat[1][0] + in[1] * mat[1][1] + in[2] * mat[1][2];
-	out[2] = in[0] * mat[2][0] + in[1] * mat[2][1] + in[2] * mat[2][2];
+	R_LocalPointToWorld(pt, transformed);
+
+	return R_CullPointAndRadius(transformed, radius);
 }
 
-static void R_WorldPointToLocal(const vec3_t world, const orientationr_t *const pRT, float out[3]) {
-	float delta[3];
-	VectorSubtract(world, pRT->origin, delta);
-	R_WorldVectorToLocal(delta, pRT->axis, out);
+/*
+** R_CullPointAndRadius
+*/
+int R_CullPointAndRadius(const vec3_t pt, float radius) {
+	int i;
+	float dist;
+	const cplane_t *frust;
+	qboolean mightBeClipped = qfalse;
+
+	if (r_nocull->integer) {
+		return CULL_CLIP;
+	}
+
+	// check against frustum planes
+	for (i = 0; i < 4; i++) {
+		frust = &tr.viewParms.frustum[i];
+
+		dist = DotProduct(pt, frust->normal) - frust->dist;
+		if (dist < -radius) {
+			return CULL_OUT;
+		} else if (dist <= radius) {
+			mightBeClipped = qtrue;
+		}
+	}
+
+	if (mightBeClipped) {
+		return CULL_CLIP;
+	}
+
+	return CULL_IN; // completely inside frustum
 }
 
-static inline void R_MirrorVector(vec3_t in, orientation_t *surface, orientation_t *camera, vec3_t out) {
-	vec3_t local;
-	R_WorldVectorToLocal(in, surface->axis, local);
-	R_LocalVecToWorld(local, camera->axis, out);
+/*
+** R_CullDlight
+*/
+int R_CullDlight(const dlight_t *dl) {
+	int i;
+	float dist, dist2;
+	cplane_t *frust;
+	qboolean mightBeClipped = qfalse;
+
+	if (r_nocull->integer)
+		return CULL_CLIP;
+
+	if (dl->linear) {
+		for (i = 0; i < 4; i++) {
+			frust = &tr.viewParms.frustum[i];
+			dist = DotProduct(dl->transformed, frust->normal) - frust->dist;
+			dist2 = DotProduct(dl->transformed2, frust->normal) - frust->dist;
+			if (dist < -dl->radius && dist2 < -dl->radius)
+				return CULL_OUT;
+			else if (dist <= dl->radius || dist2 <= dl->radius)
+				mightBeClipped = qtrue;
+		}
+	} else
+		// check against frustum planes
+		for (i = 0; i < 4; i++) {
+			frust = &tr.viewParms.frustum[i];
+			dist = DotProduct(dl->transformed, frust->normal) - frust->dist;
+			if (dist < -dl->radius)
+				return CULL_OUT;
+			else if (dist <= dl->radius)
+				mightBeClipped = qtrue;
+		}
+
+	if (mightBeClipped)
+		return CULL_CLIP;
+
+	return CULL_IN; // completely inside frustum
 }
 
-static void R_MirrorPoint(vec3_t in, orientation_t *surface, orientation_t *camera, vec3_t out) {
-	vec3_t vectmp;
-	vec3_t local;
+/*
+=================
+R_LocalNormalToWorld
+=================
+*/
+static void R_LocalNormalToWorld(const vec3_t local, vec3_t world) {
+	world[0] = local[0] * tr.or.axis[0][0] + local[1] * tr.or.axis[1][0] + local[2] * tr.or.axis[2][0];
+	world[1] = local[0] * tr.or.axis[0][1] + local[1] * tr.or.axis[1][1] + local[2] * tr.or.axis[2][1];
+	world[2] = local[0] * tr.or.axis[0][2] + local[1] * tr.or.axis[1][2] + local[2] * tr.or.axis[2][2];
+}
 
-	// ri.Printf(PRINT_ALL, "R_MirrorPoint\n");
+/*
+=================
+R_LocalPointToWorld
+=================
+*/
+void R_LocalPointToWorld(const vec3_t local, vec3_t world) {
+	world[0] =
+		local[0] * tr.or.axis[0][0] + local[1] * tr.or.axis[1][0] + local[2] * tr.or.axis[2][0] + tr.or.origin[0];
+	world[1] =
+		local[0] * tr.or.axis[0][1] + local[1] * tr.or.axis[1][1] + local[2] * tr.or.axis[2][1] + tr.or.origin[1];
+	world[2] =
+		local[0] * tr.or.axis[0][2] + local[1] * tr.or.axis[1][2] + local[2] * tr.or.axis[2][2] + tr.or.origin[2];
+}
 
-	VectorSubtract(in, surface->origin, vectmp);
+/*
+=================
+R_WorldToLocal
+=================
+*/
+void R_WorldToLocal(const vec3_t world, vec3_t local) {
+	local[0] = DotProduct(world, tr.or.axis[0]);
+	local[1] = DotProduct(world, tr.or.axis[1]);
+	local[2] = DotProduct(world, tr.or.axis[2]);
+}
 
-	// vec3_t transformed;
-	R_WorldVectorToLocal(vectmp, surface->axis, local);
-	R_LocalVecToWorld(local, camera->axis, vectmp);
-	VectorAdd(vectmp, camera->origin, out);
+/*
+==========================
+R_TransformModelToClip
+==========================
+*/
+void R_TransformModelToClip(const vec3_t src, const float *modelMatrix, const float *projectionMatrix, vec4_t eye,
+							vec4_t dst) {
+	int i;
+
+	for (i = 0; i < 4; i++) {
+		eye[i] = src[0] * modelMatrix[i + 0 * 4] + src[1] * modelMatrix[i + 1 * 4] + src[2] * modelMatrix[i + 2 * 4] +
+				 1 * modelMatrix[i + 3 * 4];
+	}
+
+	for (i = 0; i < 4; i++) {
+		dst[i] = eye[0] * projectionMatrix[i + 0 * 4] + eye[1] * projectionMatrix[i + 1 * 4] +
+				 eye[2] * projectionMatrix[i + 2 * 4] + eye[3] * projectionMatrix[i + 3 * 4];
+	}
+}
+
+/*
+==========================
+R_TransformModelToClipMVP
+==========================
+*/
+static void R_TransformModelToClipMVP(const vec3_t src, const float *mvp, vec4_t clip) {
+	int i;
+
+	for (i = 0; i < 4; i++) {
+		clip[i] = src[0] * mvp[i + 0 * 4] + src[1] * mvp[i + 1 * 4] + src[2] * mvp[i + 2 * 4] + 1 * mvp[i + 3 * 4];
+	}
+}
+
+/*
+==========================
+R_TransformClipToWindow
+==========================
+*/
+void R_TransformClipToWindow(const vec4_t clip, const viewParms_t *view, vec4_t normalized, vec4_t window) {
+	normalized[0] = clip[0] / clip[3];
+	normalized[1] = clip[1] / clip[3];
+	normalized[2] = (clip[2] + clip[3]) / (2 * clip[3]);
+
+	window[0] = 0.5f * (1.0f + normalized[0]) * view->viewportWidth;
+	window[1] = 0.5f * (1.0f + normalized[1]) * view->viewportHeight;
+	window[2] = normalized[2];
+
+	window[0] = (int)(window[0] + 0.5);
+	window[1] = (int)(window[1] + 0.5);
+}
+
+/*
+==========================
+myGlMultMatrix
+==========================
+*/
+void myGlMultMatrix(const float *a, const float *b, float *out) {
+	int i, j;
+
+	for (i = 0; i < 4; i++) {
+		for (j = 0; j < 4; j++) {
+			out[i * 4 + j] = a[i * 4 + 0] * b[0 * 4 + j] + a[i * 4 + 1] * b[1 * 4 + j] + a[i * 4 + 2] * b[2 * 4 + j] +
+							 a[i * 4 + 3] * b[3 * 4 + j];
+		}
+	}
 }
 
 /*
@@ -106,222 +291,382 @@ R_RotateForEntity
 Generates an orientation for an entity and viewParms
 Does NOT produce any GL calls
 Called by both the front end and the back end
-
-typedef struct {
-	float		modelMatrix[16] QALIGN(16);
-	float		axis[3][3];		// orientation in world
-	float		origin[3];		// in world coordinates
-	float		viewOrigin[3];	// viewParms->or.origin in local coordinates
-} orientationr_t;
-
 =================
 */
-void R_RotateForEntity(const trRefEntity_t *const ent, const viewParms_t *const viewParms, orientationr_t *const or) {
-	float glMatrix[16] QALIGN(16);
+void R_RotateForEntity(const trRefEntity_t *ent, const viewParms_t *viewParms, orientationr_t * or) {
+	float glMatrix[16];
+	vec3_t delta;
+	float axisLength;
 
 	if (ent->e.reType != RT_MODEL) {
-		* or = viewParms->world;
+		*or = viewParms->world;
 		return;
 	}
 
-	// VectorCopy( ent->e.origin, or->origin );
-	// VectorCopy( ent->e.axis[0], or->axis[0] );
-	// VectorCopy( ent->e.axis[1], or->axis[1] );
-	// VectorCopy( ent->e.axis[2], or->axis[2] );
-	memcpy(or->origin, ent->e.origin, 12);
-	memcpy(or->axis, ent->e.axis, 36);
+	VectorCopy(ent->e.origin, or->origin);
+
+	VectorCopy(ent->e.axis[0], or->axis[0]);
+	VectorCopy(ent->e.axis[1], or->axis[1]);
+	VectorCopy(ent->e.axis[2], or->axis[2]);
 
 	glMatrix[0] = or->axis[0][0];
-	glMatrix[1] = or->axis[0][1];
-	glMatrix[2] = or->axis[0][2];
-	glMatrix[3] = 0;
-
 	glMatrix[4] = or->axis[1][0];
-	glMatrix[5] = or->axis[1][1];
-	glMatrix[6] = or->axis[1][2];
-	glMatrix[7] = 0;
-
 	glMatrix[8] = or->axis[2][0];
-	glMatrix[9] = or->axis[2][1];
-	glMatrix[10] = or->axis[2][2];
-	glMatrix[11] = 0;
-
 	glMatrix[12] = or->origin[0];
+
+	glMatrix[1] = or->axis[0][1];
+	glMatrix[5] = or->axis[1][1];
+	glMatrix[9] = or->axis[2][1];
 	glMatrix[13] = or->origin[1];
+
+	glMatrix[2] = or->axis[0][2];
+	glMatrix[6] = or->axis[1][2];
+	glMatrix[10] = or->axis[2][2];
 	glMatrix[14] = or->origin[2];
+
+	glMatrix[3] = 0;
+	glMatrix[7] = 0;
+	glMatrix[11] = 0;
 	glMatrix[15] = 1;
 
-	MatrixMultiply4x4_SSE(glMatrix, viewParms->world.modelMatrix, or->modelMatrix);
+	myGlMultMatrix(glMatrix, viewParms->world.modelMatrix, or->modelMatrix);
 
 	// calculate the viewer origin in the model's space
 	// needed for fog, specular, and environment mapping
+	VectorSubtract(viewParms->or.origin, or->origin, delta);
 
-	R_WorldPointToLocal(viewParms->or.origin, or, or->viewOrigin);
-
+	// compensate for scale in the axes if necessary
 	if (ent->e.nonNormalizedAxes) {
-		if (ent->e.nonNormalizedAxes) {
-			const float *v = ent->e.axis[0];
-			float axisLength = v[0] * v[0] + v[0] * v[0] + v[2] * v[2];
-			if (axisLength) {
-				axisLength = 1.0f / sqrtf(axisLength);
-			}
-
-			or->viewOrigin[0] *= axisLength;
-			or->viewOrigin[1] *= axisLength;
-			or->viewOrigin[2] *= axisLength;
+		axisLength = VectorLength(ent->e.axis[0]);
+		if (!axisLength) {
+			axisLength = 0;
+		} else {
+			axisLength = 1.0f / axisLength;
 		}
+	} else {
+		axisLength = 1.0f;
 	}
-	/*
-		vec3_t delta;
 
-		VectorSubtract( viewParms->or.origin, or->origin, delta );
-
-		R_WorldVectorToLocal(delta, or->axis, or->viewOrigin);
-
-		// compensate for scale in the axes if necessary
-		float axisLength = 1.0f;
-		if ( ent->e.nonNormalizedAxes )
-		{
-			axisLength = VectorLength( ent->e.axis[0] );
-			if ( axisLength ) {
-				axisLength = 1.0f / axisLength;
-			}
-		}
-
-		or->viewOrigin[0] = DotProduct( delta, or->axis[0] ) * axisLength;
-		or->viewOrigin[1] = DotProduct( delta, or->axis[1] ) * axisLength;
-		or->viewOrigin[2] = DotProduct( delta, or->axis[2] ) * axisLength;
-
-	*/
-	// printMat1x3f("viewOrigin", or->viewOrigin);
-	// printMat4x4f("modelMatrix", or->modelMatrix);
+	or->viewOrigin[0] = DotProduct(delta, or->axis[0]) * axisLength;
+	or->viewOrigin[1] = DotProduct(delta, or->axis[1]) * axisLength;
+	or->viewOrigin[2] = DotProduct(delta, or->axis[2]) * axisLength;
 }
 
 /*
 =================
-typedef struct {
-	float		modelMatrix[16] QALIGN(16);
-	float		axis[3][3];		// orientation in world
-	float		origin[3];			// in world coordinates
-	float		viewOrigin[3];		// viewParms->or.origin in local coordinates
-} orientationr_t;
-
+R_RotateForViewer
 
 Sets up the modelview matrix for a given viewParm
-
-IN: tr.viewParms
-OUT: tr.or
 =================
 */
-static void R_RotateForViewer(viewParms_t *const pViewParams, orientationr_t *const pEntityPose) {
-	// const viewParms_t * const pViewParams = &tr.viewParms;
-	// for current entity
-	// orientationr_t * const pEntityPose = &tr.or;
-	static const float s_flipMatrix[16] QALIGN(16) = {// convert from our coordinate system (looking down X)
-													  // to OpenGL's coordinate system (looking down -Z)
-													  0, 0, -1, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1};
-	float viewerMatrix[16] QALIGN(16);
-	float o0, o1, o2;
+static void R_RotateForViewer(void) {
+	float viewerMatrix[16];
+	vec3_t origin;
 
-	pEntityPose->origin[0] = pEntityPose->origin[1] = pEntityPose->origin[2] = 0;
-	Mat3x3Identity(pEntityPose->axis);
+	Com_Memset(&tr.or, 0, sizeof(tr.or));
+	tr.or.axis[0][0] = 1;
+	tr.or.axis[1][1] = 1;
+	tr.or.axis[2][2] = 1;
+	VectorCopy(tr.viewParms.or.origin, tr.or.viewOrigin);
 
 	// transform by the camera placement
-	// VectorCopy( tr.viewParms.or.origin, tr.or.viewOrigin );
-	// VectorCopy( tr.viewParms.or.origin, origin );
+	VectorCopy(tr.viewParms.or.origin, origin);
 
-	pEntityPose->viewOrigin[0] = o0 = pViewParams->or.origin[0];
-	pEntityPose->viewOrigin[1] = o1 = pViewParams->or.origin[1];
-	pEntityPose->viewOrigin[2] = o2 = pViewParams->or.origin[2];
+	viewerMatrix[0] = tr.viewParms.or.axis[0][0];
+	viewerMatrix[4] = tr.viewParms.or.axis[0][1];
+	viewerMatrix[8] = tr.viewParms.or.axis[0][2];
+	viewerMatrix[12] = -origin[0] * viewerMatrix[0] + -origin[1] * viewerMatrix[4] + -origin[2] * viewerMatrix[8];
 
-	viewerMatrix[0] = pViewParams->or.axis[0][0];
-	viewerMatrix[1] = pViewParams->or.axis[1][0];
-	viewerMatrix[2] = pViewParams->or.axis[2][0];
+	viewerMatrix[1] = tr.viewParms.or.axis[1][0];
+	viewerMatrix[5] = tr.viewParms.or.axis[1][1];
+	viewerMatrix[9] = tr.viewParms.or.axis[1][2];
+	viewerMatrix[13] = -origin[0] * viewerMatrix[1] + -origin[1] * viewerMatrix[5] + -origin[2] * viewerMatrix[9];
+
+	viewerMatrix[2] = tr.viewParms.or.axis[2][0];
+	viewerMatrix[6] = tr.viewParms.or.axis[2][1];
+	viewerMatrix[10] = tr.viewParms.or.axis[2][2];
+	viewerMatrix[14] = -origin[0] * viewerMatrix[2] + -origin[1] * viewerMatrix[6] + -origin[2] * viewerMatrix[10];
+
 	viewerMatrix[3] = 0;
-
-	viewerMatrix[4] = pViewParams->or.axis[0][1];
-	viewerMatrix[5] = pViewParams->or.axis[1][1];
-	viewerMatrix[6] = pViewParams->or.axis[2][1];
 	viewerMatrix[7] = 0;
-
-	viewerMatrix[8] = pViewParams->or.axis[0][2];
-	viewerMatrix[9] = pViewParams->or.axis[1][2];
-	viewerMatrix[10] = pViewParams->or.axis[2][2];
 	viewerMatrix[11] = 0;
-
-	viewerMatrix[12] = -o0 * viewerMatrix[0] - o1 * viewerMatrix[4] - o2 * viewerMatrix[8];
-	viewerMatrix[13] = -o0 * viewerMatrix[1] - o1 * viewerMatrix[5] - o2 * viewerMatrix[9];
-	viewerMatrix[14] = -o0 * viewerMatrix[2] - o1 * viewerMatrix[6] - o2 * viewerMatrix[10];
 	viewerMatrix[15] = 1;
 
 	// convert from our coordinate system (looking down X)
 	// to OpenGL's coordinate system (looking down -Z)
-	MatrixMultiply4x4_SSE(viewerMatrix, s_flipMatrix, pEntityPose->modelMatrix);
+	myGlMultMatrix(viewerMatrix, s_flipMatrix, tr.or.modelMatrix);
 
-	pViewParams->world = *pEntityPose;
+	tr.viewParms.world = tr.or ;
+}
+
+/*
+** SetFarClip
+*/
+static void R_SetFarClip(void) {
+	float farthestCornerDistance;
+	int i;
+
+	// if not rendering the world (icons, menus, etc)
+	// set a 2k far clip plane
+	if (tr.refdef.rdflags & RDF_NOWORLDMODEL) {
+		tr.viewParms.zFar = 2048;
+		return;
+	}
+
+	//
+	// set far clipping planes dynamically
+	//
+	farthestCornerDistance = 0;
+	for (i = 0; i < 8; i++) {
+		vec3_t v;
+		vec3_t vecTo;
+		float distance;
+
+		v[0] = tr.viewParms.visBounds[(i >> 0) & 1][0];
+		v[1] = tr.viewParms.visBounds[(i >> 1) & 1][1];
+		v[2] = tr.viewParms.visBounds[(i >> 2) & 1][2];
+
+		VectorSubtract(v, tr.viewParms.or.origin, vecTo);
+
+		distance = DotProduct(vecTo, vecTo);
+
+		if (distance > farthestCornerDistance) {
+			farthestCornerDistance = distance;
+		}
+	}
+
+	tr.viewParms.zFar = sqrt(farthestCornerDistance);
 }
 
 /*
 =================
-Setup that culling frustum planes for the current view
+R_SetupFrustum
+
+Set up the culling frustum planes for the current view using the results we got from computing the first two rows of
+the projection matrix.
 =================
 */
-static void R_SetupFrustum(viewParms_t *const pViewParams) {
-	uint32_t i = 0;
+static void R_SetupFrustum(viewParms_t *dest, float xmin, float xmax, float ymax, float zProj, float stereoSep) {
+	vec3_t ofsorigin;
+	float oppleg, adjleg, length;
+	int i;
 
-	{
-		const float ang = pViewParams->fovX * (float)(M_PI / 360.0f);
-		const float xs = sin(ang);
-		const float xc = cos(ang);
+	if (stereoSep == 0 && xmin == -xmax) {
+		// symmetric case can be simplified
+		VectorCopy(dest->or.origin, ofsorigin);
 
-		float temp1[3];
-		float temp2[3];
+		length = sqrt(xmax * xmax + zProj * zProj);
+		oppleg = xmax / length;
+		adjleg = zProj / length;
 
-		VectorScale(pViewParams->or.axis[0], xs, temp1);
-		VectorScale(pViewParams->or.axis[1], xc, temp2);
+		VectorScale(dest->or.axis[0], oppleg, dest->frustum[0].normal);
+		VectorMA(dest->frustum[0].normal, adjleg, dest->or.axis[1], dest->frustum[0].normal);
 
-		VectorAdd(temp1, temp2, pViewParams->frustum[0].normal);
-		pViewParams->frustum[0].dist = DotProduct(pViewParams->or.origin, pViewParams->frustum[0].normal);
-		pViewParams->frustum[0].type = PLANE_NON_AXIAL;
+		VectorScale(dest->or.axis[0], oppleg, dest->frustum[1].normal);
+		VectorMA(dest->frustum[1].normal, -adjleg, dest->or.axis[1], dest->frustum[1].normal);
+	} else {
+		// In stereo rendering, due to the modification of the projection matrix, dest->or.origin is not the
+		// actual origin that we're rendering so offset the tip of the view pyramid.
+		VectorMA(dest->or.origin, stereoSep, dest->or.axis[1], ofsorigin);
 
-		VectorSubtract(temp1, temp2, pViewParams->frustum[1].normal);
-		pViewParams->frustum[1].dist = DotProduct(pViewParams->or.origin, pViewParams->frustum[1].normal);
-		pViewParams->frustum[1].type = PLANE_NON_AXIAL;
+		oppleg = xmax + stereoSep;
+		length = sqrt(oppleg * oppleg + zProj * zProj);
+		VectorScale(dest->or.axis[0], oppleg / length, dest->frustum[0].normal);
+		VectorMA(dest->frustum[0].normal, zProj / length, dest->or.axis[1], dest->frustum[0].normal);
+
+		oppleg = xmin + stereoSep;
+		length = sqrt(oppleg * oppleg + zProj * zProj);
+		VectorScale(dest->or.axis[0], -oppleg / length, dest->frustum[1].normal);
+		VectorMA(dest->frustum[1].normal, -zProj / length, dest->or.axis[1], dest->frustum[1].normal);
 	}
 
-	{
-		const float ang = pViewParams->fovY * (float)(M_PI / 360.0f);
-		const float xs = sin(ang);
-		const float xc = cos(ang);
-		float temp1[3];
-		float temp2[3];
+	length = sqrt(ymax * ymax + zProj * zProj);
+	oppleg = ymax / length;
+	adjleg = zProj / length;
 
-		VectorScale(pViewParams->or.axis[0], xs, temp1);
-		VectorScale(pViewParams->or.axis[2], xc, temp2);
+	VectorScale(dest->or.axis[0], oppleg, dest->frustum[2].normal);
+	VectorMA(dest->frustum[2].normal, adjleg, dest->or.axis[2], dest->frustum[2].normal);
 
-		VectorAdd(temp1, temp2, pViewParams->frustum[2].normal);
-		pViewParams->frustum[2].dist = DotProduct(pViewParams->or.origin, pViewParams->frustum[2].normal);
-		pViewParams->frustum[2].type = PLANE_NON_AXIAL;
-
-		VectorSubtract(temp1, temp2, pViewParams->frustum[3].normal);
-		pViewParams->frustum[3].dist = DotProduct(pViewParams->or.origin, pViewParams->frustum[3].normal);
-		pViewParams->frustum[3].type = PLANE_NON_AXIAL;
-	}
+	VectorScale(dest->or.axis[0], oppleg, dest->frustum[3].normal);
+	VectorMA(dest->frustum[3].normal, -adjleg, dest->or.axis[2], dest->frustum[3].normal);
 
 	for (i = 0; i < 4; i++) {
-		// SetPlaneSignbits( &pViewParams->frustum[i] );
-		// cplane_t* out = &pViewParams->frustum[i];
-		int bits = 0, j;
+		dest->frustum[i].type = PLANE_NON_AXIAL;
+		dest->frustum[i].dist = DotProduct(ofsorigin, dest->frustum[i].normal);
+		SetPlaneSignbits(&dest->frustum[i]);
+	}
 
-		// for fast box on planeside test
+	// near clipping plane
+	VectorCopy(dest->or.axis[0], dest->frustum[4].normal);
+	dest->frustum[4].type = PLANE_NON_AXIAL;
+	dest->frustum[4].dist = DotProduct(ofsorigin, dest->frustum[4].normal) + r_znear->value;
+	SetPlaneSignbits(&dest->frustum[4]);
+}
 
-		for (j = 0; j < 3; j++) {
-			if (pViewParams->frustum[i].normal[j] < 0) {
-				bits |= 1 << j;
-			}
+/*
+===============
+R_SetupProjection
+===============
+*/
+void R_SetupProjection(viewParms_t *dest, float zProj, qboolean computeFrustum) {
+	float xmin, xmax, ymin, ymax;
+	float width, height, stereoSep = r_stereoSeparation->value;
+
+	/*
+	 * offset the view origin of the viewer for stereo rendering
+	 * by setting the projection matrix appropriately.
+	 */
+
+	if (stereoSep != 0) {
+		if (dest->stereoFrame == STEREO_LEFT)
+			stereoSep = zProj / stereoSep;
+		else if (dest->stereoFrame == STEREO_RIGHT)
+			stereoSep = zProj / -stereoSep;
+		else
+			stereoSep = 0;
+	}
+
+	ymax = zProj * tan(dest->fovY * M_PI / 360.0f);
+	ymin = -ymax;
+
+	xmax = zProj * tan(dest->fovX * M_PI / 360.0f);
+	xmin = -xmax;
+
+	width = xmax - xmin;
+	height = ymax - ymin;
+
+	dest->projectionMatrix[0] = 2 * zProj / width;
+	dest->projectionMatrix[4] = 0;
+	dest->projectionMatrix[8] = (xmax + xmin + 2 * stereoSep) / width;
+	dest->projectionMatrix[12] = 2 * zProj * stereoSep / width;
+
+	dest->projectionMatrix[1] = 0;
+	dest->projectionMatrix[5] = 2 * zProj / height;
+	dest->projectionMatrix[9] = (ymax + ymin) / height; // normally 0
+	dest->projectionMatrix[13] = 0;
+
+	dest->projectionMatrix[3] = 0;
+	dest->projectionMatrix[7] = 0;
+	dest->projectionMatrix[11] = -1;
+	dest->projectionMatrix[15] = 0;
+
+	// Now that we have all the data for the projection matrix we can also setup the view frustum.
+	if (computeFrustum)
+		R_SetupFrustum(dest, xmin, xmax, ymax, zProj, stereoSep);
+}
+
+/*
+===============
+R_SetupProjectionZ
+
+Sets the z-component transformation part in the projection matrix
+===============
+*/
+static void R_SetupProjectionZ(viewParms_t *dest) {
+	const float zNear = r_znear->value;
+	const float zFar = dest->zFar;
+	const float depth = zFar - zNear;
+
+	dest->projectionMatrix[2] = 0;
+	dest->projectionMatrix[6] = 0;
+#ifdef USE_VULKAN
+#ifdef USE_REVERSED_DEPTH
+	dest->projectionMatrix[10] = zNear / depth;
+	dest->projectionMatrix[14] = zFar * zNear / depth;
+#else
+	dest->projectionMatrix[10] = -zFar / depth;
+	dest->projectionMatrix[14] = -zFar * zNear / depth;
+#endif
+#else
+	dest->projectionMatrix[10] = -(zFar + zNear) / depth;
+	dest->projectionMatrix[14] = -2 * zFar * zNear / depth;
+#endif
+
+	if (dest->portalView != PV_NONE) {
+		float plane[4];
+		float plane2[4];
+		vec4_t q, c;
+
+#ifdef USE_VULKAN
+#ifdef USE_REVERSED_DEPTH
+		dest->projectionMatrix[10] = -zFar / depth;
+		dest->projectionMatrix[14] = -zFar * zNear / depth;
+#endif
+#endif
+		// transform portal plane into camera space
+		plane[0] = dest->portalPlane.normal[0];
+		plane[1] = dest->portalPlane.normal[1];
+		plane[2] = dest->portalPlane.normal[2];
+		plane[3] = dest->portalPlane.dist;
+
+		plane2[0] = -DotProduct(dest->or.axis[1], plane);
+		plane2[1] = DotProduct(dest->or.axis[2], plane);
+		plane2[2] = -DotProduct(dest->or.axis[0], plane);
+		plane2[3] = DotProduct(plane, dest->or.origin) - plane[3];
+
+		// Lengyel, Eric. "Modifying the Projection Matrix to Perform Oblique Near-plane Clipping".
+		// Terathon Software 3D Graphics Library, 2004. http://www.terathon.com/code/oblique.html
+		q[0] = (((plane2[0] > 0) - (plane2[0] < 0)) + dest->projectionMatrix[8]) / dest->projectionMatrix[0];
+		q[1] = (((plane2[1] > 0) - (plane2[1] < 0)) + dest->projectionMatrix[9]) / dest->projectionMatrix[5];
+		q[2] = -1.0f;
+#ifdef USE_VULKAN
+		q[3] = -dest->projectionMatrix[10] / dest->projectionMatrix[14];
+#else
+		q[3] = (1.0f + dest->projectionMatrix[10]) / dest->projectionMatrix[14];
+#endif
+		float scale = 2.0f / (DotProduct(plane2, q) + plane2[3] * q[3]);
+		for (int i = 0; i < 4; i++) {
+			c[i] = plane2[i] * scale;
 		}
 
-		pViewParams->frustum[i].signbits = bits;
+		dest->projectionMatrix[2] = c[0];
+		dest->projectionMatrix[6] = c[1];
+#ifdef USE_VULKAN
+		dest->projectionMatrix[10] = c[2];
+#else
+		dest->projectionMatrix[10] = c[2] + 1.0f;
+#endif
+		dest->projectionMatrix[14] = c[3];
+
+#ifdef USE_REVERSED_DEPTH
+		dest->projectionMatrix[2] = -dest->projectionMatrix[2];
+		dest->projectionMatrix[6] = -dest->projectionMatrix[6];
+		dest->projectionMatrix[10] = -(dest->projectionMatrix[10] + 1.0);
+		dest->projectionMatrix[14] = -dest->projectionMatrix[14];
+#endif
+	}
+}
+
+/*
+=================
+R_MirrorPoint
+=================
+*/
+static void R_MirrorPoint(const vec3_t in, const orientation_t *surface, const orientation_t *camera, vec3_t out) {
+	int i;
+	vec3_t local;
+	vec3_t transformed;
+	float d;
+
+	VectorSubtract(in, surface->origin, local);
+
+	VectorClear(transformed);
+	for (i = 0; i < 3; i++) {
+		d = DotProduct(local, surface->axis[i]);
+		VectorMA(transformed, d, camera->axis[i], transformed);
+	}
+
+	VectorAdd(transformed, camera->origin, out);
+}
+
+static void R_MirrorVector(const vec3_t in, const orientation_t *surface, const orientation_t *camera, vec3_t out) {
+	int i;
+	float d;
+
+	VectorClear(out);
+	for (i = 0; i < 3; i++) {
+		d = DotProduct(in, surface->axis[i]);
+		VectorMA(out, d, camera->axis[i], out);
 	}
 }
 
@@ -330,14 +675,14 @@ static void R_SetupFrustum(viewParms_t *const pViewParams) {
 R_PlaneForSurface
 =============
 */
-static void R_PlaneForSurface(surfaceType_t *surfType, cplane_t *plane) {
+static void R_PlaneForSurface(const surfaceType_t *surfType, cplane_t *plane) {
 	srfTriangles_t *tri;
 	srfPoly_t *poly;
 	drawVert_t *v1, *v2, *v3;
 	vec4_t plane4;
 
 	if (!surfType) {
-		memset(plane, 0, sizeof(*plane));
+		Com_Memset(plane, 0, sizeof(*plane));
 		plane->normal[0] = 1;
 		return;
 	}
@@ -361,7 +706,7 @@ static void R_PlaneForSurface(surfaceType_t *surfType, cplane_t *plane) {
 		plane->dist = plane4[3];
 		return;
 	default:
-		memset(plane, 0, sizeof(*plane));
+		Com_Memset(plane, 0, sizeof(*plane));
 		plane->normal[0] = 1;
 		return;
 	}
@@ -369,16 +714,20 @@ static void R_PlaneForSurface(surfaceType_t *surfType, cplane_t *plane) {
 
 /*
 =================
+R_GetPortalOrientation
+
 entityNum is the entity that the portal surface is a part of, which may
 be moving and rotating.
 
 Returns qtrue if it should be mirrored
 =================
 */
-static qboolean R_GetPortalOrientations(drawSurf_t *drawSurf, int entityNum, orientation_t *surface,
-										orientation_t *camera, vec3_t pvsOrigin, qboolean *mirror) {
+static qboolean R_GetPortalOrientations(const drawSurf_t *drawSurf, int entityNum, orientation_t *surface,
+										orientation_t *camera, vec3_t pvsOrigin, portalView_t *portalView) {
 	int i;
 	cplane_t originalPlane, plane;
+	trRefEntity_t *e;
+	float d;
 	vec3_t transformed;
 
 	// create plane axis for the portal we are seeing
@@ -394,8 +743,7 @@ static qboolean R_GetPortalOrientations(drawSurf_t *drawSurf, int entityNum, ori
 
 		// rotate the plane, but keep the non-rotated version for matching
 		// against the portalSurface entities
-		// R_LocalNormalToWorld( originalPlane.normal, &tr.or, plane.normal );
-		R_LocalVecToWorld(originalPlane.normal, tr.or.axis, plane.normal);
+		R_LocalNormalToWorld(originalPlane.normal, plane.normal);
 		plane.dist = originalPlane.dist + DotProduct(plane.normal, tr.or.origin);
 
 		// translate the original plane
@@ -405,7 +753,6 @@ static qboolean R_GetPortalOrientations(drawSurf_t *drawSurf, int entityNum, ori
 	}
 
 	VectorCopy(plane.normal, surface->axis[0]);
-	// VectorPerp( plane.normal, surface->axis[1] );
 	PerpendicularVector(surface->axis[1], surface->axis[0]);
 	CrossProduct(surface->axis[0], surface->axis[1], surface->axis[2]);
 
@@ -413,9 +760,7 @@ static qboolean R_GetPortalOrientations(drawSurf_t *drawSurf, int entityNum, ori
 	// origin will be the origin of the portal, origin2 will be
 	// the origin of the camera
 	for (i = 0; i < tr.refdef.num_entities; i++) {
-		trRefEntity_t *e = &tr.refdef.entities[i];
-		float d;
-
+		e = &tr.refdef.entities[i];
 		if (e->e.reType != RT_PORTALSURFACE) {
 			continue;
 		}
@@ -437,7 +782,7 @@ static qboolean R_GetPortalOrientations(drawSurf_t *drawSurf, int entityNum, ori
 			VectorCopy(surface->axis[1], camera->axis[1]);
 			VectorCopy(surface->axis[2], camera->axis[2]);
 
-			*mirror = qtrue;
+			*portalView = PV_MIRROR;
 			return qtrue;
 		}
 
@@ -448,7 +793,7 @@ static qboolean R_GetPortalOrientations(drawSurf_t *drawSurf, int entityNum, ori
 
 		// now get the camera origin and orientation
 		VectorCopy(e->e.oldorigin, camera->origin);
-		memcpy(camera->axis, e->e.axis, 36);
+		AxisCopy(e->e.axis, camera->axis);
 		VectorSubtract(vec3_origin, camera->axis[0], camera->axis[0]);
 		VectorSubtract(vec3_origin, camera->axis[1], camera->axis[1]);
 
@@ -457,13 +802,13 @@ static qboolean R_GetPortalOrientations(drawSurf_t *drawSurf, int entityNum, ori
 			// if a speed is specified
 			if (e->e.frame) {
 				// continuous rotate
-				d = (tr.refdef.rd.time / 1000.0f) * e->e.frame;
+				d = (tr.refdef.time / 1000.0f) * e->e.frame;
 				VectorCopy(camera->axis[1], transformed);
 				RotatePointAroundVector(camera->axis[1], camera->axis[0], transformed, d);
 				CrossProduct(camera->axis[0], camera->axis[1], camera->axis[2]);
 			} else {
 				// bobbing rotate, with skinNum being the rotation offset
-				d = sin(tr.refdef.rd.time * 0.003f);
+				d = sin(tr.refdef.time * 0.003f);
 				d = e->e.skinNum + d * 4;
 				VectorCopy(camera->axis[1], transformed);
 				RotatePointAroundVector(camera->axis[1], camera->axis[0], transformed, d);
@@ -475,7 +820,8 @@ static qboolean R_GetPortalOrientations(drawSurf_t *drawSurf, int entityNum, ori
 			RotatePointAroundVector(camera->axis[1], camera->axis[0], transformed, d);
 			CrossProduct(camera->axis[0], camera->axis[1], camera->axis[2]);
 		}
-		*mirror = qfalse;
+
+		*portalView = PV_PORTAL;
 		return qtrue;
 	}
 
@@ -496,6 +842,8 @@ static qboolean R_GetPortalOrientations(drawSurf_t *drawSurf, int entityNum, ori
 static qboolean IsMirror(const drawSurf_t *drawSurf, int entityNum) {
 	int i;
 	cplane_t originalPlane, plane;
+	trRefEntity_t *e;
+	float d;
 
 	// create plane axis for the portal we are seeing
 	R_PlaneForSurface(drawSurf->surface, &originalPlane);
@@ -510,8 +858,7 @@ static qboolean IsMirror(const drawSurf_t *drawSurf, int entityNum) {
 
 		// rotate the plane, but keep the non-rotated version for matching
 		// against the portalSurface entities
-		// R_LocalNormalToWorld( originalPlane.normal, &tr.or, plane.normal );
-		R_LocalVecToWorld(originalPlane.normal, tr.or.axis, plane.normal);
+		R_LocalNormalToWorld(originalPlane.normal, plane.normal);
 		plane.dist = originalPlane.dist + DotProduct(plane.normal, tr.or.origin);
 
 		// translate the original plane
@@ -524,9 +871,7 @@ static qboolean IsMirror(const drawSurf_t *drawSurf, int entityNum) {
 	// origin will be the origin of the portal, origin2 will be
 	// the origin of the camera
 	for (i = 0; i < tr.refdef.num_entities; i++) {
-		trRefEntity_t *e = &tr.refdef.entities[i];
-		float d;
-
+		e = &tr.refdef.entities[i];
 		if (e->e.reType != RT_PORTALSURFACE) {
 			continue;
 		}
@@ -552,31 +897,37 @@ static qboolean IsMirror(const drawSurf_t *drawSurf, int entityNum) {
 **
 ** Determines if a surface is completely offscreen.
 */
-static qboolean SurfIsOffscreen(const drawSurf_t *drawSurf, vec4_t clipDest[128]) {
+static qboolean SurfIsOffscreen(const drawSurf_t *drawSurf, qboolean *isMirror) {
 	float shortest = 100000000;
 	int entityNum;
 	int numTriangles;
 	shader_t *shader;
 	int fogNum;
 	int dlighted;
-	vec4_t clip;
+	vec4_t clip, eye;
 	int i;
-	unsigned int pointOr = 0;
 	unsigned int pointAnd = (unsigned int)~0;
 
-	R_RotateForViewer(&tr.viewParms, &tr.or);
+	*isMirror = qfalse;
+
+	R_RotateForViewer();
 
 	R_DecomposeSort(drawSurf->sort, &entityNum, &shader, &fogNum, &dlighted);
 	RB_BeginSurface(shader, fogNum);
+#ifdef USE_VBO
+	tess.allowVBO = qfalse;
+#endif
+#ifdef USE_TESS_NEEDS_NORMAL
+	tess.needsNormal = qtrue;
+#endif
 	rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
-
-	assert(tess.numVertexes < 128);
 
 	for (i = 0; i < tess.numVertexes; i++) {
 		int j;
 		unsigned int pointFlags = 0;
 
-		TransformModelToClip_SSE(tess.xyz[i], tr.or.modelMatrix, tr.viewParms.projectionMatrix, clip);
+		R_TransformModelToClip(tess.xyz[i], tr.or.modelMatrix, tr.viewParms.projectionMatrix, eye, clip);
+
 		for (j = 0; j < 3; j++) {
 			if (clip[j] >= clip[3]) {
 				pointFlags |= (1 << (j * 2));
@@ -585,7 +936,6 @@ static qboolean SurfIsOffscreen(const drawSurf_t *drawSurf, vec4_t clipDest[128]
 			}
 		}
 		pointAnd &= pointFlags;
-		pointOr |= pointFlags;
 	}
 
 	// trivially reject
@@ -624,6 +974,7 @@ static qboolean SurfIsOffscreen(const drawSurf_t *drawSurf, vec4_t clipDest[128]
 	// mirrors can early out at this point, since we don't do a fade over distance
 	// with them (although we could)
 	if (IsMirror(drawSurf, entityNum)) {
+		*isMirror = qtrue;
 		return qfalse;
 	}
 
@@ -635,52 +986,158 @@ static qboolean SurfIsOffscreen(const drawSurf_t *drawSurf, vec4_t clipDest[128]
 }
 
 /*
+================
+R_GetModelViewBounds
+================
+*/
+static void R_GetModelViewBounds(int *mins, int *maxs) {
+	float minn[2];
+	float maxn[2];
+	float norm[2];
+	float mvp[16];
+	float dist[4];
+	vec4_t clip;
+	int i, j;
+
+	minn[0] = minn[1] = 1.0;
+	maxn[0] = maxn[1] = -1.0;
+
+	// premultiply
+	myGlMultMatrix(tr.or.modelMatrix, tr.viewParms.projectionMatrix, mvp);
+
+	for (i = 0; i < tess.numVertexes; i++) {
+		R_TransformModelToClipMVP(tess.xyz[i], mvp, clip);
+		if (clip[3] <= 0.0) {
+			dist[0] = DotProduct(tess.xyz[i], tr.viewParms.frustum[0].normal) - tr.viewParms.frustum[0].dist; // right
+			dist[1] = DotProduct(tess.xyz[i], tr.viewParms.frustum[1].normal) - tr.viewParms.frustum[1].dist; // left
+			dist[2] = DotProduct(tess.xyz[i], tr.viewParms.frustum[2].normal) - tr.viewParms.frustum[2].dist; // bottom
+			dist[3] = DotProduct(tess.xyz[i], tr.viewParms.frustum[3].normal) - tr.viewParms.frustum[3].dist; // top
+			if (dist[0] <= 0 && dist[1] <= 0) {
+				if (dist[0] < dist[1]) {
+					maxn[0] = 1.0f;
+				} else {
+					minn[0] = -1.0f;
+				}
+			} else {
+				if (dist[0] <= 0)
+					maxn[0] = 1.0f;
+				if (dist[1] <= 0)
+					minn[0] = -1.0f;
+			}
+			if (dist[2] <= 0 && dist[3] <= 0) {
+				if (dist[2] < dist[3])
+					minn[1] = -1.0f;
+				else
+					maxn[1] = 1.0f;
+			} else {
+				if (dist[2] <= 0)
+					minn[1] = -1.0f;
+				if (dist[3] <= 0)
+					maxn[1] = 1.0f;
+			}
+		} else {
+			for (j = 0; j < 2; j++) {
+				if (clip[j] > clip[3])
+					clip[j] = clip[3];
+				else if (clip[j] < -clip[3])
+					clip[j] = -clip[3];
+			}
+			norm[0] = clip[0] / clip[3];
+			norm[1] = clip[1] / clip[3];
+			for (j = 0; j < 2; j++) {
+				if (norm[j] < minn[j])
+					minn[j] = norm[j];
+				if (norm[j] > maxn[j])
+					maxn[j] = norm[j];
+			}
+		}
+	}
+
+	mins[0] = (int)(-0.5 + 0.5 * (1.0 + minn[0]) * tr.viewParms.viewportWidth);
+	mins[1] = (int)(-0.5 + 0.5 * (1.0 + minn[1]) * tr.viewParms.viewportHeight);
+	maxs[0] = (int)(0.5 + 0.5 * (1.0 + maxn[0]) * tr.viewParms.viewportWidth);
+	maxs[1] = (int)(0.5 + 0.5 * (1.0 + maxn[1]) * tr.viewParms.viewportHeight);
+}
+
+/*
 ========================
 R_MirrorViewBySurface
 
 Returns qtrue if another view has been rendered
 ========================
 */
-static qboolean R_MirrorViewBySurface(drawSurf_t *drawSurf, int entityNum) {
-	vec4_t clipDest[128];
+extern int r_numdlights;
+static qboolean R_MirrorViewBySurface(const drawSurf_t *drawSurf, int entityNum) {
+	viewParms_t newParms;
+	viewParms_t oldParms;
 	orientation_t surface, camera;
-	// save old viewParms so we can return to it after the mirror view
-	viewParms_t oldParms = tr.viewParms;
-	viewParms_t newParms = tr.viewParms;
+	qboolean isMirror;
 
 	// don't recursively mirror
-	if (tr.viewParms.isPortal) {
+	if (tr.viewParms.portalView != PV_NONE) {
 		ri.Printf(PRINT_DEVELOPER, "WARNING: recursive mirror/portal found\n");
 		return qfalse;
 	}
 
-	if (r_noportals->integer) {
+	if (r_noportals->integer > 1 /*|| r_fastsky->integer == 1 */) {
 		return qfalse;
 	}
 
 	// trivially reject portal/mirror
-	if (SurfIsOffscreen(drawSurf, clipDest)) {
-		// ri.Printf(PRINT_ALL, "isSurfOffscreen: 1\n");
+	if (SurfIsOffscreen(drawSurf, &isMirror)) {
 		return qfalse;
 	}
 
-	newParms.isPortal = qtrue;
+	if (!isMirror && r_noportals->integer) {
+		return qfalse;
+	}
 
-	if (!R_GetPortalOrientations(drawSurf, entityNum, &surface, &camera, newParms.pvsOrigin, &newParms.isMirror)) {
+	// save old viewParms so we can return to it after the mirror view
+	oldParms = tr.viewParms;
+
+	newParms = tr.viewParms;
+	newParms.portalView = PV_NONE;
+
+	if (!R_GetPortalOrientations(drawSurf, entityNum, &surface, &camera, newParms.pvsOrigin, &newParms.portalView)) {
 		return qfalse; // bad portal, no portalentity
+	}
+
+#ifdef USE_PMLIGHT
+	// create dedicated set for each view
+	if (r_numdlights + oldParms.num_dlights <= ARRAY_LEN(backEndData->dlights)) {
+		int i;
+		newParms.dlights = oldParms.dlights + oldParms.num_dlights;
+		newParms.num_dlights = oldParms.num_dlights;
+		r_numdlights += oldParms.num_dlights;
+		for (i = 0; i < oldParms.num_dlights; i++)
+			newParms.dlights[i] = oldParms.dlights[i];
+	}
+#endif
+
+#if defined(USE_VULKAN) && !defined(USE_BUFFER_CLEAR)
+	if (tess.numVertexes > 2 && r_fastsky->integer && vk.clearAttachment) {
+#else
+	if (tess.numVertexes > 2 && r_fastsky->integer) {
+#endif
+		int mins[2], maxs[2];
+		R_GetModelViewBounds(mins, maxs);
+		newParms.scissorX = newParms.viewportX + mins[0];
+		newParms.scissorY = newParms.viewportY + mins[1];
+		newParms.scissorWidth = maxs[0] - mins[0];
+		newParms.scissorHeight = maxs[1] - mins[1];
 	}
 
 	R_MirrorPoint(oldParms.or.origin, &surface, &camera, newParms.or.origin);
 
-	// VectorSubtract( vec3_origin, camera.axis[0], newParms.portalPlane.normal );
-	// newParms.portalPlane.dist = DotProduct( camera.origin, newParms.portalPlane.normal );
-	R_SetupPortalPlane(camera.axis, camera.origin);
+	VectorSubtract(vec3_origin, camera.axis[0], newParms.portalPlane.normal);
+	newParms.portalPlane.dist = DotProduct(camera.origin, newParms.portalPlane.normal);
 
 	R_MirrorVector(oldParms.or.axis[0], &surface, &camera, newParms.or.axis[0]);
 	R_MirrorVector(oldParms.or.axis[1], &surface, &camera, newParms.or.axis[1]);
 	R_MirrorVector(oldParms.or.axis[2], &surface, &camera, newParms.or.axis[2]);
 
 	// OPTIMIZE: restrict the viewport on the mirrored view
+
 	// render the mirror view
 	R_RenderView(&newParms);
 
@@ -696,11 +1153,15 @@ R_SpriteFogNum
 See if a sprite is inside a fog volume
 =================
 */
-static int R_SpriteFogNum(trRefEntity_t *ent) {
+static int R_SpriteFogNum(const trRefEntity_t *ent) {
 	int i, j;
-	fog_t *fog;
+	const fog_t *fog;
 
-	if (tr.refdef.rd.rdflags & RDF_NOWORLDMODEL) {
+	if (tr.refdef.rdflags & RDF_NOWORLDMODEL) {
+		return 0;
+	}
+
+	if (ent->e.renderfx & RF_CROSSHAIR) {
 		return 0;
 	}
 
@@ -731,183 +1192,185 @@ DRAWSURF SORTING
 */
 
 /*
-=================
-qsort replacement
+===============
+R_Radix
+===============
+*/
+static ID_INLINE void R_Radix(int byte, int size, const drawSurf_t *source, drawSurf_t *dest) {
+	int count[256] = {0};
+	int index[256];
+	int i;
+	unsigned char *sortKey;
+	unsigned char *end;
 
+	sortKey = ((unsigned char *)&source[0].sort) + byte;
+	end = sortKey + (size * sizeof(drawSurf_t));
+	for (; sortKey < end; sortKey += sizeof(drawSurf_t))
+		++count[*sortKey];
+
+	index[0] = 0;
+
+	for (i = 1; i < 256; ++i)
+		index[i] = index[i - 1] + count[i - 1];
+
+	sortKey = ((unsigned char *)&source[0].sort) + byte;
+	for (i = 0; i < size; ++i, sortKey += sizeof(drawSurf_t))
+		dest[index[*sortKey]++] = source[i];
+}
+
+/*
+===============
+R_RadixSort
+
+Radix sort with 4 byte size buckets
+===============
+*/
+static void R_RadixSort(drawSurf_t *source, int size) {
+	static drawSurf_t scratch[MAX_DRAWSURFS];
+#ifdef Q3_LITTLE_ENDIAN
+	R_Radix(0, size, source, scratch);
+	R_Radix(1, size, scratch, source);
+	R_Radix(2, size, source, scratch);
+	R_Radix(3, size, scratch, source);
+#else
+	R_Radix(3, size, source, scratch);
+	R_Radix(2, size, scratch, source);
+	R_Radix(1, size, source, scratch);
+	R_Radix(0, size, scratch, source);
+#endif // Q3_LITTLE_ENDIAN
+}
+
+#ifdef USE_PMLIGHT
+
+typedef struct litSurf_tape_s {
+	struct litSurf_s *first;
+	struct litSurf_s *last;
+	unsigned count;
+} litSurf_tape_t;
+
+// Philip Erdelsky gets all the credit for this one...
+
+static void R_SortLitsurfs(dlight_t *dl) {
+	litSurf_tape_t tape[4];
+	int base;
+	litSurf_t *p;
+	litSurf_t *next;
+	unsigned block_size;
+	litSurf_tape_t *tape0;
+	litSurf_tape_t *tape1;
+	int dest;
+	litSurf_tape_t *output_tape;
+	litSurf_tape_t *chosen_tape;
+	unsigned n0, n1;
+
+	// distribute the records alternately to tape[0] and tape[1]
+
+	tape[0].count = tape[1].count = 0;
+	tape[0].first = tape[1].first = NULL;
+
+	base = 0;
+	p = dl->head;
+
+	while (p) {
+		next = p->next;
+		p->next = tape[base].first;
+		tape[base].first = p;
+		tape[base].count++;
+		p = next;
+		base ^= 1;
+	}
+
+	// merge from the two active tapes into the two idle ones
+	// doubling the number of records and pingponging the tape sets as we go
+
+	block_size = 1;
+	for (base = 0; tape[base + 1].count; base ^= 2, block_size <<= 1) {
+		tape0 = tape + base;
+		tape1 = tape + base + 1;
+		dest = base ^ 2;
+
+		tape[dest].count = tape[dest + 1].count = 0;
+		for (; tape0->count; dest ^= 1) {
+			output_tape = tape + dest;
+			n0 = n1 = block_size;
+
+			while (1) {
+				if (n0 == 0 || tape0->count == 0) {
+					if (n1 == 0 || tape1->count == 0)
+						break;
+					chosen_tape = tape1;
+					n1--;
+				} else if (n1 == 0 || tape1->count == 0) {
+					chosen_tape = tape0;
+					n0--;
+				} else if (tape0->first->sort > tape1->first->sort) {
+					chosen_tape = tape1;
+					n1--;
+				} else {
+					chosen_tape = tape0;
+					n0--;
+				}
+				chosen_tape->count--;
+				p = chosen_tape->first;
+				chosen_tape->first = p->next;
+				if (output_tape->count == 0)
+					output_tape->first = p;
+				else
+					output_tape->last->next = p;
+				output_tape->last = p;
+				output_tape->count++;
+			}
+		}
+	}
+
+	if (tape[base].count > 1)
+		tape[base].last->next = NULL;
+
+	dl->head = tape[base].first;
+}
+
+/*
+=================
+R_AddLitSurf
 =================
 */
-static void SWAP_DRAW_SURF(void *a, void *b) {
-	char buf[sizeof(drawSurf_t)];
-	memcpy(buf, a, sizeof(drawSurf_t));
-	memcpy(a, b, sizeof(drawSurf_t));
-	memcpy(b, buf, sizeof(drawSurf_t));
+void R_AddLitSurf(surfaceType_t *surface, shader_t *shader, int fogIndex) {
+	struct litSurf_s *litsurf;
+
+	if (tr.refdef.numLitSurfs >= ARRAY_LEN(backEndData->litSurfs))
+		return;
+
+	tr.pc.c_lit_surfs++;
+
+	litsurf = &tr.refdef.litSurfs[tr.refdef.numLitSurfs++];
+
+	litsurf->sort =
+		(shader->sortedIndex << QSORT_SHADERNUM_SHIFT) | tr.shiftedEntityNum | (fogIndex << QSORT_FOGNUM_SHIFT);
+	litsurf->surface = surface;
+
+	if (!tr.light->head)
+		tr.light->head = litsurf;
+	if (tr.light->tail)
+		tr.light->tail->next = litsurf;
+
+	tr.light->tail = litsurf;
+	tr.light->tail->next = NULL;
 }
 
-/* this parameter defines the cutoff between using quick sort and
-   insertion sort for arrays; arrays with lengths shorter or equal to the
-   below value use insertion sort */
-
-#define CUTOFF 8 /* testing shows that this is good value */
-
-static void shortsort(drawSurf_t *lo, drawSurf_t *hi) {
-	drawSurf_t *p, *max;
-
-	while (hi > lo) {
-		max = lo;
-		for (p = lo + 1; p <= hi; p++) {
-			if (p->sort > max->sort) {
-				max = p;
-			}
-		}
-		SWAP_DRAW_SURF(max, hi);
-		hi--;
-	}
+/*
+=================
+R_DecomposeLitSort
+=================
+*/
+void R_DecomposeLitSort(unsigned sort, int *entityNum, shader_t **shader, int *fogNum) {
+	*fogNum = (sort >> QSORT_FOGNUM_SHIFT) & FOGNUM_MASK;
+	*shader = tr.sortedShaders[(sort >> QSORT_SHADERNUM_SHIFT) & SHADERNUM_MASK];
+	*entityNum = (sort >> QSORT_REFENTITYNUM_SHIFT) & REFENTITYNUM_MASK;
 }
 
-/* sort the array between lo and hi (inclusive)
-FIXME: this was lifted and modified from the microsoft lib source...
- */
+#endif // USE_PMLIGHT
 
-static void qsortFast(void *base, unsigned num, unsigned width) {
-	char *lo, *hi;		 /* ends of sub-array currently sorting */
-	char *mid;			 /* points to middle of subarray */
-	char *loguy, *higuy; /* traveling pointers for partition step */
-	unsigned size;		 /* size of the sub-array */
-	char *lostk[30], *histk[30];
-	int stkptr; /* stack for saving sub-array to be processed */
-
-	/* Note: the number of stack entries required is no more than
-	   1 + log2(size), so 30 is sufficient for any array */
-
-	if (num < 2 || width == 0)
-		return; /* nothing to do */
-
-	stkptr = 0; /* initialize stack */
-
-	lo = (char *)base;
-	hi = (char *)base + width * (num - 1); /* initialize limits */
-
-	/* this entry point is for pseudo-recursion calling: setting
-	   lo and hi and jumping to here is like recursion, but stkptr is
-	   prserved, locals aren't, so we preserve stuff on the stack */
-recurse:
-
-	size = (hi - lo) / width + 1; /* number of el's to sort */
-
-	/* below a certain size, it is faster to use a O(n^2) sorting method */
-	if (size <= CUTOFF) {
-		shortsort((drawSurf_t *)lo, (drawSurf_t *)hi);
-	} else {
-		/* First we pick a partititioning element.  The efficiency of the
-		   algorithm demands that we find one that is approximately the
-		   median of the values, but also that we select one fast.  Using
-		   the first one produces bad performace if the array is already
-		   sorted, so we use the middle one, which would require a very
-		   wierdly arranged array for worst case performance.  Testing shows
-		   that a median-of-three algorithm does not, in general, increase
-		   performance. */
-
-		mid = lo + (size / 2) * width; /* find middle element */
-		SWAP_DRAW_SURF(mid, lo);	   /* swap it to beginning of array */
-
-		/* We now wish to partition the array into three pieces, one
-		   consisiting of elements <= partition element, one of elements
-		   equal to the parition element, and one of element >= to it.  This
-		   is done below; comments indicate conditions established at every
-		   step. */
-
-		loguy = lo;
-		higuy = hi + width;
-
-		/* Note that higuy decreases and loguy increases on every iteration,
-		   so loop must terminate. */
-		for (;;) {
-			/* lo <= loguy < hi, lo < higuy <= hi + 1,
-			   A[i] <= A[lo] for lo <= i <= loguy,
-			   A[i] >= A[lo] for higuy <= i <= hi */
-
-			do {
-				loguy += width;
-			} while (loguy <= hi && (((drawSurf_t *)loguy)->sort <= ((drawSurf_t *)lo)->sort));
-
-			/* lo < loguy <= hi+1, A[i] <= A[lo] for lo <= i < loguy,
-			   either loguy > hi or A[loguy] > A[lo] */
-
-			do {
-				higuy -= width;
-			} while (higuy > lo && (((drawSurf_t *)higuy)->sort >= ((drawSurf_t *)lo)->sort));
-
-			/* lo-1 <= higuy <= hi, A[i] >= A[lo] for higuy < i <= hi,
-			   either higuy <= lo or A[higuy] < A[lo] */
-
-			if (higuy < loguy)
-				break;
-
-			/* if loguy > hi or higuy <= lo, then we would have exited, so
-			   A[loguy] > A[lo], A[higuy] < A[lo],
-			   loguy < hi, highy > lo */
-
-			SWAP_DRAW_SURF(loguy, higuy);
-
-			/* A[loguy] < A[lo], A[higuy] > A[lo]; so condition at top
-			   of loop is re-established */
-		}
-
-		/*     A[i] >= A[lo] for higuy < i <= hi,
-			   A[i] <= A[lo] for lo <= i < loguy,
-			   higuy < loguy, lo <= higuy <= hi
-		   implying:
-			   A[i] >= A[lo] for loguy <= i <= hi,
-			   A[i] <= A[lo] for lo <= i <= higuy,
-			   A[i] = A[lo] for higuy < i < loguy */
-
-		SWAP_DRAW_SURF(lo, higuy); /* put partition element in place */
-
-		/* OK, now we have the following:
-			  A[i] >= A[higuy] for loguy <= i <= hi,
-			  A[i] <= A[higuy] for lo <= i < higuy
-			  A[i] = A[lo] for higuy <= i < loguy    */
-
-		/* We've finished the partition, now we want to sort the subarrays
-		   [lo, higuy-1] and [loguy, hi].
-		   We do the smaller one first to minimize stack usage.
-		   We only sort arrays of length 2 or more.*/
-
-		if (higuy - 1 - lo >= hi - loguy) {
-			if (lo + width < higuy) {
-				lostk[stkptr] = lo;
-				histk[stkptr] = higuy - width;
-				++stkptr;
-			} /* save big recursion for later */
-
-			if (loguy < hi) {
-				lo = loguy;
-				goto recurse; /* do small recursion */
-			}
-		} else {
-			if (loguy < hi) {
-				lostk[stkptr] = loguy;
-				histk[stkptr] = hi;
-				++stkptr; /* save big recursion for later */
-			}
-
-			if (lo + width < higuy) {
-				hi = higuy - width;
-				goto recurse; /* do small recursion */
-			}
-		}
-	}
-
-	/* We have sorted the array, except for any pending sorts on the stack.
-	   Check if there are any, and do them. */
-
-	--stkptr;
-	if (stkptr >= 0) {
-		lo = lostk[stkptr];
-		hi = histk[stkptr];
-		goto recurse; /* pop subarray from stack */
-	}
-}
+//==========================================================================================
 
 /*
 =================
@@ -915,8 +1378,11 @@ R_AddDrawSurf
 =================
 */
 void R_AddDrawSurf(surfaceType_t *surface, shader_t *shader, int fogIndex, int dlightMap) {
-	// instead of checking for overflow, we just mask the index so it wraps around
-	int index = tr.refdef.numDrawSurfs & DRAWSURF_MASK;
+	int index;
+
+	// instead of checking for overflow, we just mask the index
+	// so it wraps around
+	index = tr.refdef.numDrawSurfs & DRAWSURF_MASK;
 	// the sort data is packed into a single 32 bit value so it can be
 	// compared quickly during the qsorting process
 	tr.refdef.drawSurfs[index].sort = (shader->sortedIndex << QSORT_SHADERNUM_SHIFT) | tr.shiftedEntityNum |
@@ -931,12 +1397,17 @@ R_DecomposeSort
 =================
 */
 void R_DecomposeSort(unsigned sort, int *entityNum, shader_t **shader, int *fogNum, int *dlightMap) {
-	*fogNum = (sort >> QSORT_FOGNUM_SHIFT) & 31;
-	*shader = tr.sortedShaders[(sort >> QSORT_SHADERNUM_SHIFT) & (MAX_SHADERS - 1)];
-	*entityNum = (sort >> QSORT_ENTITYNUM_SHIFT) & 1023;
-	*dlightMap = sort & 3;
+	*fogNum = (sort >> QSORT_FOGNUM_SHIFT) & FOGNUM_MASK;
+	*shader = tr.sortedShaders[(sort >> QSORT_SHADERNUM_SHIFT) & SHADERNUM_MASK];
+	*entityNum = (sort >> QSORT_REFENTITYNUM_SHIFT) & REFENTITYNUM_MASK;
+	*dlightMap = sort & DLIGHT_MASK;
 }
 
+/*
+=================
+R_SortDrawSurfs
+=================
+*/
 static void R_SortDrawSurfs(drawSurf_t *drawSurfs, int numDrawSurfs) {
 	shader_t *shader;
 	int fogNum;
@@ -951,16 +1422,8 @@ static void R_SortDrawSurfs(drawSurf_t *drawSurfs, int numDrawSurfs) {
 		return;
 	}
 
-	// if we overflowed MAX_DRAWSURFS, the drawsurfs
-	// wrapped around in the buffer and we will be missing
-	// the first surfaces, not the last ones
-	if (numDrawSurfs > MAX_DRAWSURFS) {
-		numDrawSurfs = MAX_DRAWSURFS;
-		ri.Printf(PRINT_WARNING, " numDrawSurfs overflowed.\n");
-	}
-
 	// sort the drawsurfs by sort type, then orientation, then shader
-	qsortFast(drawSurfs, numDrawSurfs, sizeof(drawSurf_t));
+	R_RadixSort(drawSurfs, numDrawSurfs);
 
 	// check for any pass through drawing, which
 	// may cause another view to be rendered first
@@ -982,37 +1445,63 @@ static void R_SortDrawSurfs(drawSurf_t *drawSurfs, int numDrawSurfs) {
 			if (r_portalOnly->integer) {
 				return;
 			}
-			break; // only one mirror view at a time
+#if defined(USE_VULKAN) && !defined(USE_BUFFER_CLEAR)
+			if (r_fastsky->integer == 0 || !vk.clearAttachment) {
+#else
+			if (r_fastsky->integer == 0) {
+#endif
+				break; // only one mirror view at a time
+			}
 		}
 	}
+
+#ifdef USE_PMLIGHT
+#ifdef USE_LEGACY_DLIGHTS
+	if (r_dlightMode->integer)
+#endif
+	{
+		dlight_t *dl;
+		// all the lit surfaces are in a single queue
+		// but each light's surfaces are sorted within its subsection
+		for (i = 0; i < tr.refdef.num_dlights; ++i) {
+			dl = &tr.refdef.dlights[i];
+			if (dl->head) {
+				R_SortLitsurfs(dl);
+			}
+		}
+	}
+#endif // USE_PMLIGHT
 
 	R_AddDrawSurfCmd(drawSurfs, numDrawSurfs);
 }
 
-static void R_AddEntitySurfaces(viewParms_t *const pViewParam) {
-	// entities that will have procedurally generated surfaces will just
-	// point at this for their sorting surface
-	static surfaceType_t entitySurface = SF_ENTITY;
+/*
+=============
+R_AddEntitySurfaces
+=============
+*/
+static void R_AddEntitySurfaces(void) {
+	trRefEntity_t *ent;
+	shader_t *shader;
+
 	if (!r_drawentities->integer) {
 		return;
 	}
 
 	for (tr.currentEntityNum = 0; tr.currentEntityNum < tr.refdef.num_entities; tr.currentEntityNum++) {
-		shader_t *shader;
-
-		trRefEntity_t *ent = tr.currentEntity = &tr.refdef.entities[tr.currentEntityNum];
-
-		ent->needDlights = qfalse;
-
+		ent = tr.currentEntity = &tr.refdef.entities[tr.currentEntityNum];
+#ifdef USE_LEGACY_DLIGHTS
+		ent->needDlights = 0;
+#endif
 		// preshift the value we are going to OR into the drawsurf sort
-		tr.shiftedEntityNum = tr.currentEntityNum << QSORT_ENTITYNUM_SHIFT;
+		tr.shiftedEntityNum = tr.currentEntityNum << QSORT_REFENTITYNUM_SHIFT;
 
 		//
 		// the weapon model must be handled special --
-		// we don't want the hacked weapon position showing in
+		// we don't want the hacked first person weapon position showing in
 		// mirrors, because the true body position will already be drawn
 		//
-		if ((ent->e.renderfx & RF_FIRST_PERSON) && pViewParam->isPortal) {
+		if ((ent->e.renderfx & RF_FIRST_PERSON) && (tr.viewParms.portalView != PV_NONE)) {
 			continue;
 		}
 
@@ -1028,7 +1517,7 @@ static void R_AddEntitySurfaces(viewParms_t *const pViewParam) {
 			// self blood sprites, talk balloons, etc should not be drawn in the primary
 			// view.  We can't just do this check for all entities, because md3
 			// entities may still want to cast shadows from them
-			if ((ent->e.renderfx & RF_THIRD_PERSON) && !pViewParam->isPortal) {
+			if ((ent->e.renderfx & RF_THIRD_PERSON) && (tr.viewParms.portalView == PV_NONE)) {
 				continue;
 			}
 			shader = R_GetShaderByHandle(ent->e.customShader);
@@ -1037,7 +1526,7 @@ static void R_AddEntitySurfaces(viewParms_t *const pViewParam) {
 
 		case RT_MODEL:
 			// we must set up parts of tr.or for model culling
-			R_RotateForEntity(ent, pViewParam, &tr.or);
+			R_RotateForEntity(ent, &tr.viewParms, &tr.or);
 
 			tr.currentModel = R_GetModelByHandle(ent->e.hModel);
 			if (!tr.currentModel) {
@@ -1057,97 +1546,46 @@ static void R_AddEntitySurfaces(viewParms_t *const pViewParam) {
 					R_AddBrushModelSurfaces(ent);
 					break;
 				case MOD_BAD: // null model axis
-					if ((ent->e.renderfx & RF_THIRD_PERSON) && !pViewParam->isPortal) {
+					if ((ent->e.renderfx & RF_THIRD_PERSON) && (tr.viewParms.portalView == PV_NONE)) {
 						break;
 					}
-					shader = R_GetShaderByHandle(ent->e.customShader);
 					R_AddDrawSurf(&entitySurface, tr.defaultShader, 0, 0);
 					break;
 				default:
-					ri.Error(ERR_DROP, "Add entity surfaces: Bad modeltype");
+					ri.Error(ERR_DROP, "R_AddEntitySurfaces: Bad modeltype");
 					break;
 				}
 			}
 			break;
 		default:
-			ri.Error(ERR_DROP, "Add entity surfaces: Bad reType");
+			ri.Error(ERR_DROP, "R_AddEntitySurfaces: Bad reType");
 		}
 	}
 }
 
-static void R_SetupProjection(viewParms_t *const pViewParams) {
-	float zFar;
-	float zNear;
-	float p10;
-	float py;
-	float px;
+/*
+====================
+R_GenerateDrawSurfs
+====================
+*/
+static void R_GenerateDrawSurfs(void) {
+	R_AddWorldSurfaces();
+
+	R_AddPolygonSurfaces();
 
 	// set the projection matrix with the minimum zfar
 	// now that we have the world bounded
-	// this needs to be done before entities are added,
-	// because they use the projection matrix for lod calculation
+	// this needs to be done before entities are
+	// added, because they use the projection
+	// matrix for lod calculation
 
 	// dynamically compute far clip plane distance
-	// if not rendering the world (icons, menus, etc), set a 2k far clip plane
+	R_SetFarClip();
 
-	if (tr.refdef.rd.rdflags & RDF_NOWORLDMODEL) {
-		pViewParams->zFar = zFar = 2048.0f;
-	} else {
-		float o[3];
-		float farthestCornerDistance = 0;
-		uint32_t i;
+	// we know the size of the clipping volume. Now set the rest of the projection matrix.
+	R_SetupProjectionZ(&tr.viewParms);
 
-		o[0] = pViewParams->or.origin[0];
-		o[1] = pViewParams->or.origin[1];
-		o[2] = pViewParams->or.origin[2];
-
-		// set far clipping planes dynamically
-		for (i = 0; i < 8; i++) {
-			float v[3];
-			float distance;
-
-			v[0] = ((i & 1) ? pViewParams->visBounds[0][0] : pViewParams->visBounds[1][0]) - o[0];
-			v[1] = ((i & 2) ? pViewParams->visBounds[0][1] : pViewParams->visBounds[1][1]) - o[1];
-			v[2] = ((i & 4) ? pViewParams->visBounds[0][2] : pViewParams->visBounds[1][2]) - o[0];
-
-			distance = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-
-			if (distance > farthestCornerDistance) {
-				farthestCornerDistance = distance;
-			}
-		}
-
-		pViewParams->zFar = zFar = sqrtf(farthestCornerDistance);
-	}
-
-	// set up projection matrix
-	// update q3's proj matrix (opengl) to vulkan conventions: z - [0, 1] instead of [-1, 1] and invert y direction
-
-	// Vulkan clip space has inverted Y and half Z.
-	zNear = r_znear->value;
-	p10 = -zFar / (zFar - zNear);
-	py = tan(pViewParams->fovY * (M_PI / 360.0f));
-	px = tan(pViewParams->fovX * (M_PI / 360.0f));
-
-	pViewParams->projectionMatrix[0] = 1.0f / px;
-	pViewParams->projectionMatrix[1] = 0;
-	pViewParams->projectionMatrix[2] = 0;
-	pViewParams->projectionMatrix[3] = 0;
-
-	pViewParams->projectionMatrix[4] = 0;
-	pViewParams->projectionMatrix[5] = -1.0f / py;
-	pViewParams->projectionMatrix[6] = 0;
-	pViewParams->projectionMatrix[7] = 0;
-
-	pViewParams->projectionMatrix[8] = 0; // normally 0
-	pViewParams->projectionMatrix[9] = 0;
-	pViewParams->projectionMatrix[10] = p10;
-	pViewParams->projectionMatrix[11] = -1.0f;
-
-	pViewParams->projectionMatrix[12] = 0;
-	pViewParams->projectionMatrix[13] = 0;
-	pViewParams->projectionMatrix[14] = zNear * p10;
-	pViewParams->projectionMatrix[15] = 0;
+	R_AddEntitySurfaces();
 }
 
 /*
@@ -1158,42 +1596,36 @@ A view may be either the actual camera view,
 or a mirror / remote location
 ================
 */
-void R_RenderView(viewParms_t *parms) {
+void R_RenderView(const viewParms_t *parms) {
 	int firstDrawSurf;
+	int numDrawSurfs;
+
+	if (parms->viewportWidth <= 0 || parms->viewportHeight <= 0) {
+		return;
+	}
 
 	tr.viewCount++;
 
 	tr.viewParms = *parms;
+	tr.viewParms.frameSceneNum = tr.frameSceneNum;
+	tr.viewParms.frameCount = tr.frameCount;
 
 	firstDrawSurf = tr.refdef.numDrawSurfs;
 
-	tr.viewCount++;
-
 	// set viewParms.world
-	R_RotateForViewer(&tr.viewParms, &tr.or);
-	// Setup that culling frustum planes for the current view
-	R_SetupFrustum(&tr.viewParms);
+	R_RotateForViewer();
 
-	R_AddWorldSurfaces();
+	R_SetupProjection(&tr.viewParms, r_zproj->value, qtrue);
 
-	R_AddPolygonSurfaces();
+	R_GenerateDrawSurfs();
 
-	// set the projection matrix with the minimum zfar
-	// now that we have the world bounded
-	// this needs to be done before entities are
-	// added, because they use the projection matrix for LOD calculation
-	R_SetupProjection(&tr.viewParms);
-
-	R_AddEntitySurfaces(&tr.viewParms);
-
-	R_SortDrawSurfs(tr.refdef.drawSurfs + firstDrawSurf, tr.refdef.numDrawSurfs - firstDrawSurf);
-
-	if (r_debugSurface->integer) {
-		// draw main system development information (surface outlines, etc)
-		R_DebugGraphics();
+	// if we overflowed MAX_DRAWSURFS, the drawsurfs
+	// wrapped around in the buffer and we will be missing
+	// the first surfaces, not the last ones
+	numDrawSurfs = tr.refdef.numDrawSurfs;
+	if (numDrawSurfs > MAX_DRAWSURFS) {
+		numDrawSurfs = MAX_DRAWSURFS;
 	}
-}
 
-void R_IssuePendingRenderCommands(void);
-void R_IssuePendingRenderCommands(void) {
+	R_SortDrawSurfs(tr.refdef.drawSurfs + firstDrawSurf, numDrawSurfs - firstDrawSurf);
 }

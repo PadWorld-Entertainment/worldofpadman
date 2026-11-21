@@ -15,29 +15,19 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
-along with Foobar; if not, write to the Free Software
+along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 
-#include "matrix_multiplication.h"
-#include "ref_import.h"
-#include "render_export.h"
-#include "tr_cvar.h"
-#include "tr_globals.h"
-#include "tr_light.h"
-// these are sort of arbitrary limits.
-// the limits apply to the sum of all scenes in a frame --
-// the main view, all the 3D icons, etc
-#define MAX_POLYS 600
-#define MAX_POLYVERTS 3000
-
-static int max_polys;
-static int max_polyverts;
+#include "tr_local.h"
 
 static int r_firstSceneDrawSurf;
+#ifdef USE_PMLIGHT
+static int r_firstSceneLitSurf;
+#endif
 
-static int r_numdlights;
+int r_numdlights;
 static int r_firstSceneDlight;
 
 static int r_numentities;
@@ -48,25 +38,20 @@ static int r_firstScenePoly;
 
 static int r_numpolyverts;
 
-static int r_frameCount; // incremented every frame
+/*
+====================
+R_InitNextFrame
 
-// All of the information needed by the back end must be contained in a backEndData_t.
-// This entire structure is duplicated so the front and back end can run in parallel
-// on an SMP machine
-
-typedef struct {
-	drawSurf_t drawSurfs[MAX_DRAWSURFS];
-	dlight_t dlights[MAX_DLIGHTS];
-	trRefEntity_t entities[MAX_REFENTITIES];
-	srfPoly_t *polys;	   //[MAX_POLYS];
-	polyVert_t *polyVerts; //[MAX_POLYVERTS];
-	//	renderCommandList_t	commands;
-} backEndData_t;
-
-static backEndData_t *backEndData;
-
+====================
+*/
 void R_InitNextFrame(void) {
+
+	backEndData->commands.used = 0;
+
 	r_firstSceneDrawSurf = 0;
+#ifdef USE_PMLIGHT
+	r_firstSceneLitSurf = 0;
+#endif
 
 	r_numdlights = 0;
 	r_firstSceneDlight = 0;
@@ -78,34 +63,14 @@ void R_InitNextFrame(void) {
 	r_firstScenePoly = 0;
 
 	r_numpolyverts = 0;
-
-	r_frameCount++;
 }
 
-void R_InitScene(void) {
-	unsigned int len;
-	char *ptr;
+/*
+====================
+RE_ClearScene
 
-	max_polys = r_maxpolys->integer;
-	if (max_polys < MAX_POLYS)
-		max_polys = MAX_POLYS;
-
-	max_polyverts = r_maxpolyverts->integer;
-	if (max_polyverts < MAX_POLYVERTS)
-		max_polyverts = MAX_POLYVERTS;
-
-	len = sizeof(backEndData_t) + sizeof(srfPoly_t) * max_polys + sizeof(polyVert_t) * max_polyverts;
-
-	ptr = ri.Hunk_Alloc(len, h_low);
-	memset(ptr, 0, len);
-
-	backEndData = (backEndData_t *)ptr;
-	backEndData->polys = (srfPoly_t *)(ptr + sizeof(backEndData_t));
-	backEndData->polyVerts = (polyVert_t *)(ptr + sizeof(backEndData_t) + sizeof(srfPoly_t) * max_polys);
-
-	R_InitNextFrame();
-}
-
+====================
+*/
 void RE_ClearScene(void) {
 	r_firstSceneDlight = r_numdlights;
 	r_firstSceneEntity = r_numentities;
@@ -130,14 +95,14 @@ Adds all the scene's polys into this view's drawsurf list
 void R_AddPolygonSurfaces(void) {
 	int i;
 	shader_t *sh;
-	srfPoly_t *poly;
+	const srfPoly_t *poly;
 
 	tr.currentEntityNum = REFENTITYNUM_WORLD;
-	tr.shiftedEntityNum = tr.currentEntityNum << QSORT_ENTITYNUM_SHIFT;
+	tr.shiftedEntityNum = tr.currentEntityNum << QSORT_REFENTITYNUM_SHIFT;
 
 	for (i = 0, poly = tr.refdef.polys; i < tr.refdef.numPolys; i++, poly++) {
 		sh = R_GetShaderByHandle(poly->hShader);
-		R_AddDrawSurf((surfaceType_t *)(void *)poly, sh, poly->fogIndex, qfalse);
+		R_AddDrawSurf((void *)poly, sh, poly->fogIndex, 0);
 	}
 }
 
@@ -151,18 +116,18 @@ void RE_AddPolyToScene(qhandle_t hShader, int numVerts, const polyVert_t *verts,
 	srfPoly_t *poly;
 	int i, j;
 	int fogIndex;
-	fog_t *fog;
+	const fog_t *fog;
 	vec3_t bounds[2];
 
 	if (!tr.registered) {
 		return;
 	}
-
-	if (!hShader) {
-		ri.Printf(PRINT_WARNING, "WARNING: RE_AddPolyToScene: NULL poly shader\n");
+#if 0
+	if ( !hShader ) {
+		ri.Printf( PRINT_WARNING, "WARNING: RE_AddPolyToScene: NULL poly shader\n");
 		return;
 	}
-
+#endif
 	for (j = 0; j < numPolys; j++) {
 		if (r_numpolyverts + numVerts > max_polyverts || r_numpolys >= max_polys) {
 			/*
@@ -181,8 +146,15 @@ void RE_AddPolyToScene(qhandle_t hShader, int numVerts, const polyVert_t *verts,
 		poly->numVerts = numVerts;
 		poly->verts = &backEndData->polyVerts[r_numpolyverts];
 
-		memcpy(poly->verts, &verts[numVerts * j], numVerts * sizeof(*verts));
-
+		Com_Memcpy(poly->verts, &verts[numVerts * j], numVerts * sizeof(*verts));
+#if 0
+		if ( glConfig.hardwareType == GLHW_RAGEPRO ) {
+			poly->verts->modulate[0] = 255;
+			poly->verts->modulate[1] = 255;
+			poly->verts->modulate[2] = 255;
+			poly->verts->modulate[3] = 255;
+		}
+#endif
 		// done.
 		r_numpolys++;
 		r_numpolyverts += numVerts;
@@ -219,21 +191,35 @@ void RE_AddPolyToScene(qhandle_t hShader, int numVerts, const polyVert_t *verts,
 
 //=================================================================================
 
+static int isnan_fp(const float *f) {
+	uint32_t u = *((uint32_t *)f);
+	u = 0x7F800000 - (u & 0x7FFFFFFF);
+	return (int)(u >> 31);
+}
+
 /*
 =====================
 RE_AddRefEntityToScene
-
 =====================
 */
 void RE_AddRefEntityToScene(const refEntity_t *ent) {
 	if (!tr.registered) {
 		return;
 	}
-	// https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=402
-	if (r_numentities >= REFENTITYNUM_WORLD) {
+	if (r_numentities >= MAX_REFENTITIES) {
+		ri.Printf(PRINT_DEVELOPER, "RE_AddRefEntityToScene: Dropping refEntity, reached MAX_REFENTITIES\n");
 		return;
 	}
-	if (ent->reType < 0 || ent->reType >= RT_MAX_REF_ENTITY_TYPE) {
+	if (isnan_fp(&ent->origin[0]) || isnan_fp(&ent->origin[1]) || isnan_fp(&ent->origin[2])) {
+		static qboolean first_time = qtrue;
+		if (first_time) {
+			first_time = qfalse;
+			ri.Printf(PRINT_WARNING,
+					  "RE_AddRefEntityToScene passed a refEntity which has an origin with a NaN component\n");
+		}
+		return;
+	}
+	if ((unsigned)ent->reType >= RT_MAX_REF_ENTITY_TYPE) {
 		ri.Error(ERR_DROP, "RE_AddRefEntityToScene: bad reType %i", ent->reType);
 	}
 
@@ -246,7 +232,6 @@ void RE_AddRefEntityToScene(const refEntity_t *ent) {
 /*
 =====================
 RE_AddDynamicLightToScene
-
 =====================
 */
 static void RE_AddDynamicLightToScene(const vec3_t org, float intensity, float r, float g, float b, int additive) {
@@ -255,12 +240,37 @@ static void RE_AddDynamicLightToScene(const vec3_t org, float intensity, float r
 	if (!tr.registered) {
 		return;
 	}
-	if (r_numdlights >= MAX_DLIGHTS) {
+	if (r_numdlights >= ARRAY_LEN(backEndData->dlights)) {
 		return;
 	}
 	if (intensity <= 0) {
 		return;
 	}
+#ifndef USE_VULKAN
+	// these cards don't have the correct blend mode
+	if (glConfig.hardwareType == GLHW_RIVA128 || glConfig.hardwareType == GLHW_PERMEDIA2) {
+		return;
+	}
+#endif
+#ifdef USE_PMLIGHT
+#ifdef USE_LEGACY_DLIGHTS
+	if (r_dlightMode->integer)
+#endif
+	{
+		r *= r_dlightIntensity->value;
+		g *= r_dlightIntensity->value;
+		b *= r_dlightIntensity->value;
+		intensity *= r_dlightScale->value;
+	}
+#endif
+
+	if (r_dlightSaturation->value != 1.0) {
+		float luminance = LUMA(r, g, b);
+		r = LERP(luminance, r, r_dlightSaturation->value);
+		g = LERP(luminance, g, r_dlightSaturation->value);
+		b = LERP(luminance, b, r_dlightSaturation->value);
+	}
+
 	dl = &backEndData->dlights[r_numdlights++];
 	VectorCopy(org, dl->origin);
 	dl->radius = intensity;
@@ -268,6 +278,57 @@ static void RE_AddDynamicLightToScene(const vec3_t org, float intensity, float r
 	dl->color[1] = g;
 	dl->color[2] = b;
 	dl->additive = additive;
+	dl->linear = qfalse;
+}
+
+/*
+=====================
+RE_AddLinearLightToScene
+=====================
+*/
+void RE_AddLinearLightToScene(const vec3_t start, const vec3_t end, float intensity, float r, float g, float b) {
+	dlight_t *dl;
+	if (VectorCompare(start, end)) {
+		RE_AddDynamicLightToScene(start, intensity, r, g, b, 0);
+		return;
+	}
+	if (!tr.registered) {
+		return;
+	}
+	if (r_numdlights >= ARRAY_LEN(backEndData->dlights)) {
+		return;
+	}
+	if (intensity <= 0) {
+		return;
+	}
+#ifdef USE_PMLIGHT
+#ifdef USE_LEGACY_DLIGHTS
+	if (r_dlightMode->integer)
+#endif
+	{
+		r *= r_dlightIntensity->value;
+		g *= r_dlightIntensity->value;
+		b *= r_dlightIntensity->value;
+		intensity *= r_dlightScale->value;
+	}
+#endif
+
+	if (r_dlightSaturation->value != 1.0) {
+		float luminance = LUMA(r, g, b);
+		r = LERP(luminance, r, r_dlightSaturation->value);
+		g = LERP(luminance, g, r_dlightSaturation->value);
+		b = LERP(luminance, b, r_dlightSaturation->value);
+	}
+
+	dl = &backEndData->dlights[r_numdlights++];
+	VectorCopy(start, dl->origin);
+	VectorCopy(end, dl->origin2);
+	dl->radius = intensity;
+	dl->color[0] = r;
+	dl->color[1] = g;
+	dl->color[2] = b;
+	dl->additive = 0;
+	dl->linear = qtrue;
 }
 
 /*
@@ -290,6 +351,8 @@ void RE_AddAdditiveLightToScene(const vec3_t org, float intensity, float r, floa
 	RE_AddDynamicLightToScene(org, intensity, r, g, b, qtrue);
 }
 
+void *R_GetCommandBuffer(int bytes);
+
 /*
 @@@@@@@@@@@@@@@@@@@@@
 RE_RenderScene
@@ -302,8 +365,11 @@ to handle mirrors,
 @@@@@@@@@@@@@@@@@@@@@
 */
 void RE_RenderScene(const refdef_t *fd) {
-	int startTime = ri.Milliseconds();
+#ifdef USE_VULKAN
+	renderCommand_t lastRenderCommand;
+#endif
 	viewParms_t parms;
+	int startTime;
 
 	if (!tr.registered) {
 		return;
@@ -313,37 +379,60 @@ void RE_RenderScene(const refdef_t *fd) {
 		return;
 	}
 
-	tr.refdef.AreamaskModified = qfalse;
+	startTime = ri.Milliseconds();
 
-	if (!(fd->rdflags & RDF_NOWORLDMODEL)) {
+	if (!tr.world && !(fd->rdflags & RDF_NOWORLDMODEL)) {
+		ri.Error(ERR_DROP, "R_RenderScene: NULL worldmodel");
+	}
+
+	Com_Memcpy(tr.refdef.text, fd->text, sizeof(tr.refdef.text));
+
+	tr.refdef.x = fd->x;
+	tr.refdef.y = fd->y;
+	tr.refdef.width = fd->width;
+	tr.refdef.height = fd->height;
+	tr.refdef.fov_x = fd->fov_x;
+	tr.refdef.fov_y = fd->fov_y;
+
+	VectorCopy(fd->vieworg, tr.refdef.vieworg);
+	VectorCopy(fd->viewaxis[0], tr.refdef.viewaxis[0]);
+	VectorCopy(fd->viewaxis[1], tr.refdef.viewaxis[1]);
+	VectorCopy(fd->viewaxis[2], tr.refdef.viewaxis[2]);
+
+	tr.refdef.time = fd->time;
+	tr.refdef.rdflags = fd->rdflags;
+
+	// copy the areamask data over and note if it has changed, which
+	// will force a reset of the visible leafs even if the view hasn't moved
+	tr.refdef.areamaskModified = qfalse;
+	if (!(tr.refdef.rdflags & RDF_NOWORLDMODEL)) {
+		int areaDiff;
 		int i;
-		// check if the areamask data has changed, which will force
-		// a reset of the visible leafs even if the view hasn't moved
-		// compare the area bits
-		for (i = 0; i < MAX_MAP_AREA_BYTES; i++) {
 
-			if (tr.refdef.rd.areamask[i] ^ fd->areamask[i]) {
-				tr.refdef.AreamaskModified = qtrue;
-				// ri.Printf(PRINT_ALL, "%d:%d,%d\n", i, tr.refdef.rd.areamask[i], fd->areamask[i]);
-				break;
-			}
+		// compare the area bits
+		areaDiff = 0;
+		for (i = 0; i < MAX_MAP_AREA_BYTES / sizeof(int); i++) {
+			areaDiff |= ((int *)tr.refdef.areamask)[i] ^ ((int *)fd->areamask)[i];
+			((int *)tr.refdef.areamask)[i] = ((int *)fd->areamask)[i];
+		}
+
+		if (areaDiff) {
+			// a door just opened or something
+			tr.refdef.areamaskModified = qtrue;
 		}
 	}
 
-	tr.refdef.rd = *fd;
-
-	// a single frame may have multiple scenes draw inside it --
-	// a 3D game view, 3D status bar renderings, 3D menus, etc.
-	// They need to be distinguished by the light flare code, because
-	// the visibility state for a given surface may be different in
-	// each scene / view.
-
 	// derived info
 
-	tr.refdef.floatTime = tr.refdef.rd.time * 0.001f;
+	tr.refdef.floatTime = (double)tr.refdef.time * 0.001; // -EC-: cast to double
 
 	tr.refdef.numDrawSurfs = r_firstSceneDrawSurf;
 	tr.refdef.drawSurfs = backEndData->drawSurfs;
+
+#ifdef USE_PMLIGHT
+	tr.refdef.numLitSurfs = r_firstSceneLitSurf;
+	tr.refdef.litSurfs = backEndData->litSurfs;
+#endif
 
 	tr.refdef.num_entities = r_numentities - r_firstSceneEntity;
 	tr.refdef.entities = &backEndData->entities[r_firstSceneEntity];
@@ -355,67 +444,101 @@ void RE_RenderScene(const refdef_t *fd) {
 	tr.refdef.polys = &backEndData->polys[r_firstScenePoly];
 
 	// turn off dynamic lighting globally by clearing all the
-	// dlights if it needs to be disabled or if vertex lighting is enabled
-	if (r_dynamiclight->integer == 0 || r_vertexLight->integer == 1) {
+	// dlights if it needs to be disabled
+	if (r_dynamiclight->integer == 0 || glConfig.hardwareType == GLHW_PERMEDIA2) {
 		tr.refdef.num_dlights = 0;
 	}
 
-	// ri.Printf(PRINT_ALL, "(%d, %d, %d, %d)\n", tr.refdef.x, tr.refdef.y, tr.refdef.width, tr.refdef.height);
+	// a single frame may have multiple scenes draw inside it --
+	// a 3D game view, 3D status bar renderings, 3D menus, etc.
+	// They need to be distinguished by the light flare code, because
+	// the visibility state for a given surface may be different in
+	// each scene / view.
+	tr.frameSceneNum++;
+	tr.sceneCount++;
+
 	// setup view parms for the initial view
 	//
 	// set up viewport
-	// The refdef takes 0-at-the-top y coordinates
-	// 0 +-------> x
-	//   |
-	//   |
-	//   |
-	//   y
-	memset(&parms, 0, sizeof(parms));
+	// The refdef takes 0-at-the-top y coordinates, so
+	// convert to GL's 0-at-the-bottom space
+	//
+	Com_Memset(&parms, 0, sizeof(parms));
+	parms.viewportX = tr.refdef.x;
+	parms.viewportY = glConfig.vidHeight - (tr.refdef.y + tr.refdef.height);
+	parms.viewportWidth = tr.refdef.width;
+	parms.viewportHeight = tr.refdef.height;
 
-	parms.viewportX = fd->x;
-	parms.viewportY = fd->y;
+	parms.scissorX = parms.viewportX;
+	parms.scissorY = parms.viewportY;
+	parms.scissorWidth = parms.viewportWidth;
+	parms.scissorHeight = parms.viewportHeight;
 
-	parms.viewportWidth = fd->width;
-	parms.viewportHeight = fd->height;
+	parms.portalView = PV_NONE;
 
-	parms.fovX = fd->fov_x;
-	parms.fovY = fd->fov_y;
+#ifdef USE_PMLIGHT
+	parms.dlights = tr.refdef.dlights;
+	parms.num_dlights = tr.refdef.num_dlights;
+#endif
+
+	parms.fovX = tr.refdef.fov_x;
+	parms.fovY = tr.refdef.fov_y;
+
+	parms.stereoFrame = tr.refdef.stereoFrame;
 
 	VectorCopy(fd->vieworg, parms.or.origin);
-	// VectorCopy( fd->viewaxis[0], parms.or.axis[0] );
-	// VectorCopy( fd->viewaxis[1], parms.or.axis[1] );
-	// VectorCopy( fd->viewaxis[2], parms.or.axis[2] );
+	VectorCopy(fd->viewaxis[0], parms.or.axis[0]);
+	VectorCopy(fd->viewaxis[1], parms.or.axis[1]);
+	VectorCopy(fd->viewaxis[2], parms.or.axis[2]);
+
 	VectorCopy(fd->vieworg, parms.pvsOrigin);
 
-	Mat3x3Copy(parms.or.axis, fd->viewaxis);
-	parms.isPortal = qfalse;
+#ifdef USE_VULKAN
+	lastRenderCommand = tr.lastRenderCommand;
+	tr.drawSurfCmd = NULL;
+	tr.numDrawSurfCmds = 0;
+#endif
 
-	if ((parms.viewportWidth > 0) && (parms.viewportHeight > 0)) {
-		R_RenderView(&parms);
+	R_RenderView(&parms);
+
+#ifdef USE_VULKAN
+	if (tr.needScreenMap) {
+		if (lastRenderCommand == RC_DRAW_BUFFER) {
+			// duplicate all views, including portals
+			drawSurfsCommand_t *cmd, *src = NULL;
+			int i;
+
+			for (i = 0; i < tr.numDrawSurfCmds; i++) {
+				cmd = R_GetCommandBuffer(sizeof(*cmd));
+				if (cmd) {
+					src = tr.drawSurfCmd + i;
+					*cmd = *src;
+				} else {
+					break;
+				}
+			}
+
+			if (src) {
+				// first drawsurface
+				tr.drawSurfCmd[0].refdef.needScreenMap = qtrue;
+				// last drawsurface
+				src->refdef.switchRenderPass = qtrue;
+			}
+		}
+
+		tr.needScreenMap = 0;
 	}
+#endif
 
 	// the next scene rendered in this frame will tack on after this one
 	r_firstSceneDrawSurf = tr.refdef.numDrawSurfs;
+#ifdef USE_PMLIGHT
+	r_firstSceneLitSurf = tr.refdef.numLitSurfs;
+#endif
+
 	r_firstSceneEntity = r_numentities;
 	r_firstSceneDlight = r_numdlights;
 	r_firstScenePoly = r_numpolys;
 
 	tr.frontEndMsec += ri.Milliseconds() - startTime;
 }
-
-/*
-typedef struct {
-/	orientationr_t	or;
-	orientationr_t	world;
-//	vec3_t		pvsOrigin;			// may be different than or.origin for portals
-//	qboolean	isPortal;			// true if this view is through a portal
-	qboolean	isMirror;			// the portal is a mirror, invert the face culling
-	cplane_t	portalPlane;		// clip anything behind this if mirroring
-//	int			viewportX, viewportY, viewportWidth, viewportHeight;
-//	float		fovX, fovY;
-	float		projectionMatrix[16] QALIGN(16);
-	cplane_t	frustum[4];
-	vec3_t		visBounds[2];
-	float		zFar;
-} viewParms_t;
-*/

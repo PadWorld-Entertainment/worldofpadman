@@ -15,13 +15,11 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
-along with Foobar; if not, write to the Free Software
+along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 
-#include "ref_import.h"
-#include "tr_cvar.h"
 #include "tr_local.h"
 
 /*
@@ -112,7 +110,6 @@ static void MakeMeshNormals(int width, int height, drawVert_t ctrl[MAX_GRID_SIZE
 	int i, j, k, dist;
 	vec3_t normal;
 	vec3_t sum;
-	int count;
 	vec3_t base;
 	vec3_t delta;
 	int x, y;
@@ -121,7 +118,7 @@ static void MakeMeshNormals(int width, int height, drawVert_t ctrl[MAX_GRID_SIZE
 	qboolean good[8];
 	qboolean wrapWidth, wrapHeight;
 	float len;
-	static int neighbors[8][2] = {{0, 1}, {1, 1}, {1, 0}, {1, -1}, {0, -1}, {-1, -1}, {-1, 0}, {-1, 1}};
+	static const int neighbors[8][2] = {{0, 1}, {1, 1}, {1, 0}, {1, -1}, {0, -1}, {-1, -1}, {-1, 0}, {-1, 1}};
 
 	wrapWidth = qfalse;
 	for (i = 0; i < height; i++) {
@@ -149,7 +146,6 @@ static void MakeMeshNormals(int width, int height, drawVert_t ctrl[MAX_GRID_SIZE
 
 	for (i = 0; i < width; i++) {
 		for (j = 0; j < height; j++) {
-			count = 0;
 			dv = &ctrl[j][i];
 			VectorCopy(dv->xyz, base);
 			for (k = 0; k < 8; k++) {
@@ -178,7 +174,7 @@ static void MakeMeshNormals(int width, int height, drawVert_t ctrl[MAX_GRID_SIZE
 						break; // edge of patch
 					}
 					VectorSubtract(ctrl[y][x].xyz, base, temp);
-					if (VectorNormalize2(temp, temp) == 0) {
+					if (VectorNormalize(temp) < 0.001f) {
 						continue; // degenerate edge, get more dist
 					} else {
 						good[k] = qtrue;
@@ -194,17 +190,16 @@ static void MakeMeshNormals(int width, int height, drawVert_t ctrl[MAX_GRID_SIZE
 					continue; // didn't get two points
 				}
 				CrossProduct(around[(k + 1) & 7], around[k], normal);
-				if (VectorNormalize2(normal, normal) == 0) {
+				if (VectorNormalize(normal) < 0.001f) {
 					continue;
 				}
 				VectorAdd(normal, sum, sum);
-				count++;
 			}
-			if (count == 0) {
-				// printf("bad normal\n");
-				count = 1;
-			}
+
 			VectorNormalize2(sum, dv->normal);
+			for (k = 0; k < 3; k++) {
+				dv->normal[k] = R_ClampDenorm(dv->normal[k]);
+			}
 		}
 	}
 }
@@ -236,7 +231,7 @@ static void InvertErrorTable(float errorTable[2][MAX_GRID_SIZE], int width, int 
 	int i;
 	float copy[2][MAX_GRID_SIZE];
 
-	memcpy(copy, errorTable, sizeof(copy));
+	Com_Memcpy(copy, errorTable, sizeof(copy));
 
 	for (i = 0; i < width; i++) {
 		errorTable[1][i] = copy[0][i]; //[width-1-i];
@@ -279,7 +274,7 @@ R_CreateSurfaceGridMesh
 =================
 */
 static srfGridMesh_t *R_CreateSurfaceGridMesh(int width, int height, drawVert_t ctrl[MAX_GRID_SIZE][MAX_GRID_SIZE],
-									   float errorTable[2][MAX_GRID_SIZE]) {
+											  float errorTable[2][MAX_GRID_SIZE]) {
 	int i, j, size;
 	drawVert_t *vert;
 	vec3_t tmpVec;
@@ -289,23 +284,23 @@ static srfGridMesh_t *R_CreateSurfaceGridMesh(int width, int height, drawVert_t 
 	size = (width * height - 1) * sizeof(drawVert_t) + sizeof(*grid);
 
 #ifdef PATCH_STITCHING
-	grid = /*ri.Hunk_Alloc*/ (srfGridMesh_t *)ri.Malloc(size);
-	memset(grid, 0, size);
+	grid = /*ri.Hunk_Alloc*/ ri.Malloc(size);
+	Com_Memset(grid, 0, size);
 
-	grid->widthLodError = /*ri.Hunk_Alloc*/ (float *)ri.Malloc(width * 4);
-	memcpy(grid->widthLodError, errorTable[0], width * 4);
+	grid->widthLodError = /*ri.Hunk_Alloc*/ ri.Malloc(width * 4);
+	Com_Memcpy(grid->widthLodError, errorTable[0], width * 4);
 
-	grid->heightLodError = /*ri.Hunk_Alloc*/ (float *)ri.Malloc(height * 4);
-	memcpy(grid->heightLodError, errorTable[1], height * 4);
+	grid->heightLodError = /*ri.Hunk_Alloc*/ ri.Malloc(height * 4);
+	Com_Memcpy(grid->heightLodError, errorTable[1], height * 4);
 #else
 	grid = ri.Hunk_Alloc(size);
-	memset(grid, 0, size);
+	Com_Memset(grid, 0, size);
 
 	grid->widthLodError = ri.Hunk_Alloc(width * 4);
-	memcpy(grid->widthLodError, errorTable[0], width * 4);
+	Com_Memcpy(grid->widthLodError, errorTable[0], width * 4);
 
 	grid->heightLodError = ri.Hunk_Alloc(height * 4);
-	memcpy(grid->heightLodError, errorTable[1], height * 4);
+	Com_Memcpy(grid->heightLodError, errorTable[1], height * 4);
 #endif
 
 	grid->width = width;
@@ -350,12 +345,18 @@ R_SubdividePatchToGrid
 */
 srfGridMesh_t *R_SubdividePatchToGrid(int width, int height, drawVert_t points[MAX_PATCH_SIZE * MAX_PATCH_SIZE]) {
 	int i, j, k, l;
-	drawVert_t prev, next, mid;
+	drawVert_t prev;
+	drawVert_t next;
+	drawVert_t mid;
 	float len, maxLen;
-	int dir;
+	int n;
 	int t;
 	drawVert_t ctrl[MAX_GRID_SIZE][MAX_GRID_SIZE];
 	float errorTable[2][MAX_GRID_SIZE];
+
+	memset(&prev, 0, sizeof(prev));
+	memset(&next, 0, sizeof(next));
+	memset(&mid, 0, sizeof(mid));
 
 	for (i = 0; i < width; i++) {
 		for (j = 0; j < height; j++) {
@@ -363,10 +364,10 @@ srfGridMesh_t *R_SubdividePatchToGrid(int width, int height, drawVert_t points[M
 		}
 	}
 
-	for (dir = 0; dir < 2; dir++) {
+	for (n = 0; n < 2; n++) {
 
 		for (j = 0; j < MAX_GRID_SIZE; j++) {
-			errorTable[dir][j] = 0;
+			errorTable[n][j] = 0;
 		}
 
 		// horizontal subdivisions
@@ -406,26 +407,26 @@ srfGridMesh_t *R_SubdividePatchToGrid(int width, int height, drawVert_t points[M
 				}
 			}
 
-			maxLen = sqrt(maxLen);
+			maxLen = sqrtf(maxLen);
 
 			// if all the points are on the lines, remove the entire columns
 			if (maxLen < 0.1f) {
-				errorTable[dir][j + 1] = 999;
+				errorTable[n][j + 1] = 999;
 				continue;
 			}
 
 			// see if we want to insert subdivided columns
 			if (width + 2 > MAX_GRID_SIZE) {
-				errorTable[dir][j + 1] = 1.0f / maxLen;
+				errorTable[n][j + 1] = 1.0f / maxLen;
 				continue; // can't subdivide any more
 			}
 
 			if (maxLen <= r_subdivisions->value) {
-				errorTable[dir][j + 1] = 1.0f / maxLen;
+				errorTable[n][j + 1] = 1.0f / maxLen;
 				continue; // didn't need subdivision
 			}
 
-			errorTable[dir][j + 2] = 1.0f / maxLen;
+			errorTable[n][j + 2] = 1.0f / maxLen;
 
 			// insert two columns and replace the peak
 			width += 2;
@@ -452,7 +453,7 @@ srfGridMesh_t *R_SubdividePatchToGrid(int width, int height, drawVert_t points[M
 		height = t;
 	}
 
-	// put all the aproximating points on the curve
+	// put all the approximating points on the curve
 	PutPointsOnCurve(ctrl, width, height);
 
 	// cull out any rows or columns that are colinear
@@ -540,7 +541,7 @@ srfGridMesh_t *R_GridInsertColumn(srfGridMesh_t *grid, int column, int row, vec3
 	for (j = 0; j < grid->height; j++) {
 		errorTable[1][j] = grid->heightLodError[j];
 	}
-	// put all the aproximating points on the curve
+	// put all the approximating points on the curve
 	// PutPointsOnCurve( ctrl, width, height );
 	// calculate normals
 	MakeMeshNormals(width, height, ctrl);
@@ -594,7 +595,7 @@ srfGridMesh_t *R_GridInsertRow(srfGridMesh_t *grid, int row, int column, vec3_t 
 	for (j = 0; j < grid->width; j++) {
 		errorTable[0][j] = grid->widthLodError[j];
 	}
-	// put all the aproximating points on the curve
+	// put all the approximating points on the curve
 	// PutPointsOnCurve( ctrl, width, height );
 	// calculate normals
 	MakeMeshNormals(width, height, ctrl);

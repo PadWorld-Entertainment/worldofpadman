@@ -15,17 +15,12 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
-along with Foobar; if not, write to the Free Software
+along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
-#include "tr_backend.h"
-#include "tr_cvar.h"
-#include "tr_globals.h"
-#include "vk_image.h"
-#include "vk_instance.h"
-#include "vk_pipelines.h"
-#include "vk_shade_geometry.h"
+#include "tr_local.h"
+
 /*
 
   for a projection shadow:
@@ -48,27 +43,29 @@ typedef struct {
 static edgeDef_t edgeDefs[SHADER_MAX_VERTEXES][MAX_EDGE_DEFS];
 static int numEdgeDefs[SHADER_MAX_VERTEXES];
 static int facing[SHADER_MAX_INDEXES / 3];
-static vec4_t extrudedEdges[SHADER_MAX_VERTEXES * 4];
-static int numExtrudedEdges;
 
-static void R_AddEdgeDef(int i1, int i2, int facing) {
-	int c = numEdgeDefs[i1];
+static void R_AddEdgeDef(int i1, int i2, int f) {
+	int c;
+
+	c = numEdgeDefs[i1];
 	if (c == MAX_EDGE_DEFS) {
 		return; // overflow
 	}
 	edgeDefs[i1][c].i2 = i2;
-	edgeDefs[i1][c].facing = facing;
+	edgeDefs[i1][c].facing = f;
 
 	numEdgeDefs[i1]++;
 }
 
-static void R_ExtrudeShadowEdges(void) {
+static void R_CalcShadowEdges(void) {
+	qboolean sil_edge;
 	int i;
 	int c, c2;
 	int j, k;
 	int i2;
+	vkColor_t *colors;
 
-	numExtrudedEdges = 0;
+	tess.numIndexes = 0;
 
 	// an edge is NOT a silhouette edge if its face doesn't face the light,
 	// or if it has a reverse paired edge that also faces the light.
@@ -77,11 +74,11 @@ static void R_ExtrudeShadowEdges(void) {
 	for (i = 0; i < tess.numVertexes; i++) {
 		c = numEdgeDefs[i];
 		for (j = 0; j < c; j++) {
-			qboolean sil_edge = qtrue;
 			if (!edgeDefs[i][j].facing) {
 				continue;
 			}
 
+			sil_edge = qtrue;
 			i2 = edgeDefs[i][j].i2;
 			c2 = numEdgeDefs[i2];
 			for (k = 0; k < c2; k++) {
@@ -94,51 +91,39 @@ static void R_ExtrudeShadowEdges(void) {
 			// if it doesn't share the edge with another front facing
 			// triangle, it is a sil edge
 			if (sil_edge) {
-				VectorCopy(tess.xyz[i], extrudedEdges[numExtrudedEdges * 4 + 0]);
-				VectorCopy(tess.xyz[i + tess.numVertexes], extrudedEdges[numExtrudedEdges * 4 + 1]);
-				VectorCopy(tess.xyz[i2], extrudedEdges[numExtrudedEdges * 4 + 2]);
-				VectorCopy(tess.xyz[i2 + tess.numVertexes], extrudedEdges[numExtrudedEdges * 4 + 3]);
-				numExtrudedEdges++;
+				if (tess.numIndexes > ARRAY_LEN(tess.indexes) - 6) {
+					i = tess.numVertexes;
+					break;
+				}
+#ifdef USE_VULKAN
+				tess.indexes[tess.numIndexes + 0] = i;
+				tess.indexes[tess.numIndexes + 1] = i2;
+				tess.indexes[tess.numIndexes + 2] = i + tess.numVertexes;
+				tess.indexes[tess.numIndexes + 3] = i2;
+				tess.indexes[tess.numIndexes + 4] = i2 + tess.numVertexes;
+				tess.indexes[tess.numIndexes + 5] = i + tess.numVertexes;
+#else
+				tess.indexes[tess.numIndexes + 0] = i;
+				tess.indexes[tess.numIndexes + 1] = i + tess.numVertexes;
+				tess.indexes[tess.numIndexes + 2] = i2;
+				tess.indexes[tess.numIndexes + 3] = i2;
+				tess.indexes[tess.numIndexes + 4] = i + tess.numVertexes;
+				tess.indexes[tess.numIndexes + 5] = i2 + tess.numVertexes;
+#endif
+				tess.numIndexes += 6;
 			}
 		}
 	}
-}
 
-// VULKAN
-static void vk_renderShadowEdges(VkPipeline vk_pipeline) {
-	int i = 0;
-	while (i < numExtrudedEdges) {
-		int k = 0;
-		int count = numExtrudedEdges - i;
-		if (count > (SHADER_MAX_VERTEXES - 1) / 4)
-			count = (SHADER_MAX_VERTEXES - 1) / 4;
+#ifdef USE_VULKAN
+	tess.numVertexes *= 2;
 
-		memcpy(tess.xyz, extrudedEdges[i * 4], 4 * count * sizeof(vec4_t));
-		tess.numVertexes = count * 4;
+	colors = &tess.svars.colors[0][0]; // we need at least 2x SHADER_MAX_VERTEXES there
 
-		for (k = 0; k < count; k++) {
-			tess.indexes[k * 6 + 0] = k * 4 + 0;
-			tess.indexes[k * 6 + 1] = k * 4 + 2;
-			tess.indexes[k * 6 + 2] = k * 4 + 1;
-
-			tess.indexes[k * 6 + 3] = k * 4 + 2;
-			tess.indexes[k * 6 + 4] = k * 4 + 3;
-			tess.indexes[k * 6 + 5] = k * 4 + 1;
-		}
-		tess.numIndexes = count * 6;
-
-		for (k = 0; k < tess.numVertexes; k++) {
-			VectorSet(tess.svars.colors[k], 50, 50, 50);
-			tess.svars.colors[k][3] = 255;
-		}
-
-		vk_UploadXYZI(tess.xyz, tess.numVertexes, tess.indexes, tess.numIndexes);
-		updateMVP(backEnd.viewParms.isPortal, backEnd.projection2D, getptr_modelview_matrix());
-
-		vk_shade_geometry(vk_pipeline, VK_FALSE, DEPTH_RANGE_NORMAL, VK_TRUE);
-
-		i += count;
+	for (i = 0; i < tess.numVertexes; i++) {
+		Vector4Set(colors[i].rgba, 50, 50, 50, 255);
 	}
+#endif
 }
 
 /*
@@ -157,13 +142,28 @@ void RB_ShadowTessEnd(void) {
 	int i;
 	int numTris;
 	vec3_t lightDir;
+#ifdef USE_VULKAN
+	uint32_t pipeline[2];
+#else
+	GLboolean rgba[4];
+#endif
 
-	// we can only do this if we have enough space in the vertex buffers
-	if (tess.numVertexes <= 0 || tess.numVertexes >= SHADER_MAX_VERTEXES / 2) {
+	if (glConfig.stencilBits < 4) {
 		return;
 	}
 
-	VectorCopy(backEnd.currentEntity->lightDir, lightDir);
+#ifdef USE_PMLIGHT
+	if (r_dlightMode->integer == 2 && r_shadows->integer == 2)
+		VectorCopy(backEnd.currentEntity->shadowLightDir, lightDir);
+	else
+#endif
+		VectorCopy(backEnd.currentEntity->lightDir, lightDir);
+
+	// clamp projection by height
+	if (lightDir[2] > 0.1) {
+		float s = 0.1 / lightDir[2];
+		VectorScale(lightDir, s, lightDir);
+	}
 
 	// project vertexes away from light direction
 	for (i = 0; i < tess.numVertexes; i++) {
@@ -171,7 +171,7 @@ void RB_ShadowTessEnd(void) {
 	}
 
 	// decide which triangles face the light
-	memset(numEdgeDefs, 0, (size_t)tess.numVertexes * sizeof(numEdgeDefs[0]));
+	Com_Memset(numEdgeDefs, 0, tess.numVertexes * sizeof(numEdgeDefs[0]));
 
 	numTris = tess.numIndexes / 3;
 	for (i = 0; i < numTris; i++) {
@@ -205,17 +205,73 @@ void RB_ShadowTessEnd(void) {
 		R_AddEdgeDef(i3, i1, facing[i]);
 	}
 
+	R_CalcShadowEdges();
+
 	// draw the silhouette edges
-
-	updateCurDescriptor(tr.whiteImage->descriptor_set, 0);
-
-	R_ExtrudeShadowEdges();
+#ifdef USE_VULKAN
+	GL_Bind(tr.whiteImage);
 
 	// mirrors have the culling order reversed
+	if (backEnd.viewParms.portalView == PV_MIRROR) {
+		pipeline[0] = vk.shadow_volume_pipelines[0][1];
+		pipeline[1] = vk.shadow_volume_pipelines[1][1];
+	} else {
+		pipeline[0] = vk.shadow_volume_pipelines[0][0];
+		pipeline[1] = vk.shadow_volume_pipelines[1][0];
+	}
+	vk_bind_pipeline(pipeline[0]); // back-sided
+	vk_bind_index();
+	vk_bind_geometry(TESS_XYZ | TESS_RGBA0);
+	vk_draw_geometry(DEPTH_RANGE_NORMAL, qtrue);
+	vk_bind_pipeline(pipeline[1]); // front-sided
+	vk_draw_geometry(DEPTH_RANGE_NORMAL, qtrue);
 
-	// VULKAN
-	vk_renderShadowEdges(g_stdPipelines.shadow_volume_pipelines[0][backEnd.viewParms.isMirror]);
-	vk_renderShadowEdges(g_stdPipelines.shadow_volume_pipelines[1][backEnd.viewParms.isMirror]);
+	tess.numVertexes /= 2;
+#else
+	GL_ClientState(1, CLS_NONE);
+	GL_ClientState(0, CLS_NONE);
+
+	qglVertexPointer(3, GL_FLOAT, sizeof(tess.xyz[0]), tess.xyz);
+
+	if (qglLockArraysEXT)
+		qglLockArraysEXT(0, tess.numVertexes * 2);
+
+	// draw the silhouette edges
+
+	qglDisable(GL_TEXTURE_2D);
+	// GL_Bind( tr.whiteImage );
+	GL_State(GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO);
+	qglColor4f(0.2f, 0.2f, 0.2f, 1.0f);
+
+	// don't write to the color buffer
+	qglGetBooleanv(GL_COLOR_WRITEMASK, rgba);
+	qglColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+
+	qglEnable(GL_STENCIL_TEST);
+	qglStencilFunc(GL_ALWAYS, 1, 255);
+
+	GL_Cull(CT_BACK_SIDED);
+	qglStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+
+	R_DrawElements(tess.numIndexes, tess.indexes);
+
+	GL_Cull(CT_FRONT_SIDED);
+	qglStencilOp(GL_KEEP, GL_KEEP, GL_DECR);
+
+	R_DrawElements(tess.numIndexes, tess.indexes);
+
+	if (qglUnlockArraysEXT)
+		qglUnlockArraysEXT();
+
+	// re-enable writing to the color buffer
+	qglColorMask(rgba[0], rgba[1], rgba[2], rgba[3]);
+
+	qglEnable(GL_TEXTURE_2D);
+#endif
+
+	backEnd.doneShadows = qtrue;
+
+	tess.numIndexes = 0;
 }
 
 /*
@@ -229,50 +285,81 @@ overlap and double darken.
 =================
 */
 void RB_ShadowFinish(void) {
-	int i = 0;
-	static const float tmp[16] = {
-		1, 0, 0, 0,
-		0, 1, 0, 0,
-		0, 0, 1, 0,
-		0, 0, 0, 1};
+#ifdef USE_VULKAN
+	float tmp[16];
+	int i;
+#endif
+	static const vec3_t verts[4] = {{-100, 100, -10}, {100, 100, -10}, {-100, -100, -10}, {100, -100, -10}};
+
+	if (!backEnd.doneShadows) {
+		return;
+	}
+
+	backEnd.doneShadows = qfalse;
 
 	if (r_shadows->integer != 2) {
 		return;
 	}
+	if (glConfig.stencilBits < 4) {
+		return;
+	}
 
-	updateCurDescriptor(tr.whiteImage->descriptor_set, 0);
-
-	// VULKAN
-
-	tess.indexes[0] = 0;
-	tess.indexes[1] = 1;
-	tess.indexes[2] = 2;
-	tess.indexes[3] = 0;
-	tess.indexes[4] = 2;
-	tess.indexes[5] = 3;
-	tess.numIndexes = 6;
-
-	VectorSet(tess.xyz[0], -100, 100, -10);
-	VectorSet(tess.xyz[1], 100, 100, -10);
-	VectorSet(tess.xyz[2], 100, -100, -10);
-	VectorSet(tess.xyz[3], -100, -100, -10);
+#ifdef USE_VULKAN
+	GL_Bind(tr.whiteImage);
 
 	for (i = 0; i < 4; i++) {
-		VectorSet(tess.svars.colors[i], 153, 153, 153);
-		tess.svars.colors[i][3] = 255;
+		VectorCopy(verts[i], tess.xyz[i]);
+		Vector4Set(tess.svars.colors[0][i].rgba, 153, 153, 153, 255);
 	}
+
 	tess.numVertexes = 4;
 
-	// PushModelView();
+	Com_Memcpy(tmp, vk_world.modelview_transform, 64);
+	Com_Memset(vk_world.modelview_transform, 0, 64);
 
-	// Com_Memcpy(tmp, vk_world.modelview_transform, 64);
+	vk_world.modelview_transform[0] = 1.0f;
+	vk_world.modelview_transform[5] = 1.0f;
+	vk_world.modelview_transform[10] = 1.0f;
+	vk_world.modelview_transform[15] = 1.0f;
 
-	vk_UploadXYZI(tess.xyz, tess.numVertexes, tess.indexes, tess.numIndexes);
-	updateMVP(backEnd.viewParms.isPortal, backEnd.projection2D, tmp);
-	vk_shade_geometry(g_stdPipelines.shadow_finish_pipeline, VK_FALSE, DEPTH_RANGE_NORMAL, VK_TRUE);
+	vk_bind_pipeline(vk.shadow_finish_pipeline);
+
+	vk_update_mvp(NULL);
+
+	vk_bind_geometry(TESS_XYZ | TESS_RGBA0 /*| TESS_ST0 */);
+	vk_draw_geometry(DEPTH_RANGE_NORMAL, qfalse);
+
+	Com_Memcpy(vk_world.modelview_transform, tmp, 64);
 
 	tess.numIndexes = 0;
 	tess.numVertexes = 0;
+
+#else
+	qglEnable(GL_STENCIL_TEST);
+	qglStencilFunc(GL_NOTEQUAL, 0, 255);
+
+	qglDisable(GL_CLIP_PLANE0);
+	GL_Cull(CT_TWO_SIDED);
+
+	qglDisable(GL_TEXTURE_2D);
+
+	qglLoadIdentity();
+
+	qglColor4f(0.6f, 0.6f, 0.6f, 1);
+	GL_State(GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO);
+
+	// qglColor4f( 1, 0, 0, 1 );
+	// GL_State( GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO );
+
+	GL_ClientState(0, CLS_NONE);
+	qglVertexPointer(3, GL_FLOAT, 0, verts);
+	qglDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+	qglColor4f(1, 1, 1, 1);
+	qglDisable(GL_STENCIL_TEST);
+
+	qglEnable(GL_TEXTURE_2D);
+#endif
 }
 
 /*
@@ -282,12 +369,16 @@ RB_ProjectionShadowDeform
 =================
 */
 void RB_ProjectionShadowDeform(void) {
+	float *xyz;
+	int i;
+	float h;
 	vec3_t ground;
 	vec3_t light;
+	float groundDist;
+	float d;
 	vec3_t lightDir;
-	float groundDist, d;
-	int i;
-	float *xyz = (float *)tess.xyz;
+
+	xyz = (float *)tess.xyz;
 
 	ground[0] = backEnd.or.axis[0][2];
 	ground[1] = backEnd.or.axis[1][2];
@@ -295,7 +386,12 @@ void RB_ProjectionShadowDeform(void) {
 
 	groundDist = backEnd.or.origin[2] - backEnd.currentEntity->e.shadowPlane;
 
-	VectorCopy(backEnd.currentEntity->lightDir, lightDir);
+#ifdef USE_PMLIGHT
+	if (r_dlightMode->integer == 2 && r_shadows->integer == 2)
+		VectorCopy(backEnd.currentEntity->shadowLightDir, lightDir);
+	else
+#endif
+		VectorCopy(backEnd.currentEntity->lightDir, lightDir);
 
 	d = DotProduct(lightDir, ground);
 	// don't let the shadows get too long or go negative
@@ -303,14 +399,14 @@ void RB_ProjectionShadowDeform(void) {
 		VectorMA(lightDir, (0.5 - d), ground, lightDir);
 		d = DotProduct(lightDir, ground);
 	}
-	d = 1.0f / d;
+	d = 1.0 / d;
 
 	light[0] = lightDir[0] * d;
 	light[1] = lightDir[1] * d;
 	light[2] = lightDir[2] * d;
 
 	for (i = 0; i < tess.numVertexes; i++, xyz += 4) {
-		float h = DotProduct(xyz, ground) + groundDist;
+		h = DotProduct(xyz, ground) + groundDist;
 
 		xyz[0] -= light[0] * h;
 		xyz[1] -= light[1] * h;

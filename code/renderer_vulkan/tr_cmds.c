@@ -15,41 +15,117 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
-along with Foobar; if not, write to the Free Software
+along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
-#include "ref_import.h"
-#include "tr_backend.h"
-#include "tr_cvar.h"
-#include "tr_globals.h"
 #include "tr_local.h"
+#include "vk_platform_sdl.h"
 
-#include "tr_showimages.h"
-#include "tr_printmat.h"
-#include "tr_light.h"
-#include "vk_frame.h"
-#include "vk_instance.h"
-#include "vk_screenshot.h"
-#include "vk_shade_geometry.h"
-#include "render_export.h"
+/*
+=====================
+R_PerformanceCounters
+=====================
+*/
+static void R_PerformanceCounters(void) {
+	if (!r_speeds->integer) {
+		// clear the counters even if we aren't printing
+		Com_Memset(&tr.pc, 0, sizeof(tr.pc));
+		Com_Memset(&backEnd.pc, 0, sizeof(backEnd.pc));
+		return;
+	}
 
-static renderCommandList_t BE_Commands;
+	if (r_speeds->integer == 1) {
+		ri.Printf(PRINT_ALL, "%i/%i shaders/surfs %i leafs %i verts %i/%i tris %.2f mtex\n", backEnd.pc.c_shaders,
+				  backEnd.pc.c_surfaces, tr.pc.c_leafs, backEnd.pc.c_vertexes, backEnd.pc.c_indexes / 3,
+				  backEnd.pc.c_totalIndexes / 3, R_SumOfUsedImages() / 1000000.0);
+	} else if (r_speeds->integer == 2) {
+		ri.Printf(PRINT_ALL, "(patch) %i sin %i sclip  %i sout %i bin %i bclip %i bout\n", tr.pc.c_sphere_cull_patch_in,
+				  tr.pc.c_sphere_cull_patch_clip, tr.pc.c_sphere_cull_patch_out, tr.pc.c_box_cull_patch_in,
+				  tr.pc.c_box_cull_patch_clip, tr.pc.c_box_cull_patch_out);
+		ri.Printf(PRINT_ALL, "(md3) %i sin %i sclip  %i sout %i bin %i bclip %i bout\n", tr.pc.c_sphere_cull_md3_in,
+				  tr.pc.c_sphere_cull_md3_clip, tr.pc.c_sphere_cull_md3_out, tr.pc.c_box_cull_md3_in,
+				  tr.pc.c_box_cull_md3_clip, tr.pc.c_box_cull_md3_out);
+	} else if (r_speeds->integer == 3) {
+		ri.Printf(PRINT_ALL, "viewcluster: %i\n", tr.viewCluster);
+	} else if (r_speeds->integer == 4) {
+		if (backEnd.pc.c_dlightVertexes) {
+			ri.Printf(PRINT_ALL, "dlight srf:%i  culled:%i  verts:%i  tris:%i\n", tr.pc.c_dlightSurfaces,
+					  tr.pc.c_dlightSurfacesCulled, backEnd.pc.c_dlightVertexes, backEnd.pc.c_dlightIndexes / 3);
+		}
+	} else if (r_speeds->integer == 5) {
+		ri.Printf(PRINT_ALL, "zFar: %.0f\n", tr.viewParms.zFar);
+	} else if (r_speeds->integer == 6) {
+		ri.Printf(PRINT_ALL, "flare adds:%i tests:%i renders:%i\n", backEnd.pc.c_flareAdds, backEnd.pc.c_flareTests,
+				  backEnd.pc.c_flareRenders);
+	}
+
+	Com_Memset(&tr.pc, 0, sizeof(tr.pc));
+	Com_Memset(&backEnd.pc, 0, sizeof(backEnd.pc));
+}
+
+/*
+====================
+R_IssueRenderCommands
+====================
+*/
+static void R_IssueRenderCommands(void) {
+	renderCommandList_t *cmdList;
+
+	cmdList = &backEndData->commands;
+
+	// add an end-of-list command
+	*(int *)(cmdList->cmds + cmdList->used) = RC_END_OF_LIST;
+
+	// clear it out, in case this is a sync and not a buffer flip
+	cmdList->used = 0;
+
+	if (backEnd.screenshotMask == 0) {
+		if (VKimp_IsMinimized())
+			return; // skip backend when minimized
+		if (backEnd.throttle)
+			return; // or throttled on demand
+	} else {
+#ifdef USE_VULKAN
+		if (VKimp_IsMinimized() && !RE_CanMinimize()) {
+			backEnd.screenshotMask = 0;
+			return;
+		}
+#endif
+	}
+
+	// actually start the commands going
+	if (!r_skipBackEnd->integer) {
+		// let it start on the new batch
+		RB_ExecuteRenderCommands(cmdList->cmds);
+	}
+}
+
+/*
+====================
+R_IssuePendingRenderCommands
+====================
+*/
+void R_IssuePendingRenderCommands(void) {
+	// Quake3e Vulkan has no separate render thread and R_IssueRenderCommands() ends the frame.
+}
 
 /*
 ============
-R_GetCommandBuffer
+R_GetCommandBufferReserved
 
-make sure there is enough command space, waiting on the
-render thread if needed.
+make sure there is enough command space
 ============
 */
-void *R_GetCommandBuffer(int bytes) {
-	renderCommandList_t *cmdList = &BE_Commands;
+static void *R_GetCommandBufferReserved(int bytes, int reservedBytes) {
+	renderCommandList_t *cmdList;
+
+	cmdList = &backEndData->commands;
+	bytes = PAD(bytes, sizeof(void *));
 
 	// always leave room for the end of list command
-	if (cmdList->used + bytes + 4 > MAX_RENDER_COMMANDS) {
-		if (bytes > MAX_RENDER_COMMANDS - 4) {
+	if (cmdList->used + bytes + sizeof(int) + reservedBytes > MAX_RENDER_COMMANDS) {
+		if (bytes > MAX_RENDER_COMMANDS - sizeof(int)) {
 			ri.Error(ERR_FATAL, "R_GetCommandBuffer: bad size %i", bytes);
 		}
 		// if we run out of room, just start dropping commands
@@ -63,11 +139,26 @@ void *R_GetCommandBuffer(int bytes) {
 
 /*
 =============
-submits a single 'draw' command into the command queue
+R_GetCommandBuffer
+returns NULL if there is not enough space for important commands
+=============
+*/
+void *R_GetCommandBuffer(int bytes) {
+#ifdef USE_VULKAN
+	tr.lastRenderCommand = RC_END_OF_LIST;
+#endif
+	return R_GetCommandBufferReserved(bytes, PAD(sizeof(swapBuffersCommand_t), sizeof(void *)));
+}
+
+/*
+=============
+R_AddDrawSurfCmd
 =============
 */
 void R_AddDrawSurfCmd(drawSurf_t *drawSurfs, int numDrawSurfs) {
-	drawSurfsCommand_t *cmd = (drawSurfsCommand_t *)R_GetCommandBuffer(sizeof(drawSurfsCommand_t));
+	drawSurfsCommand_t *cmd;
+
+	cmd = R_GetCommandBuffer(sizeof(*cmd));
 	if (!cmd) {
 		return;
 	}
@@ -78,6 +169,13 @@ void R_AddDrawSurfCmd(drawSurf_t *drawSurfs, int numDrawSurfs) {
 
 	cmd->refdef = tr.refdef;
 	cmd->viewParms = tr.viewParms;
+
+#ifdef USE_VULKAN
+	tr.numDrawSurfCmds++;
+	if (tr.drawSurfCmd == NULL) {
+		tr.drawSurfCmd = cmd;
+	}
+#endif
 }
 
 /*
@@ -89,36 +187,37 @@ Passing NULL will set the color to white
 */
 void RE_SetColor(const float *rgba) {
 	setColorCommand_t *cmd;
+
 	if (!tr.registered) {
 		return;
 	}
-
-	cmd = (setColorCommand_t *)R_GetCommandBuffer(sizeof(setColorCommand_t));
+	cmd = R_GetCommandBuffer(sizeof(*cmd));
 	if (!cmd) {
 		return;
 	}
 	cmd->commandId = RC_SET_COLOR;
-
-	if (rgba) {
-		cmd->color[0] = rgba[0];
-		cmd->color[1] = rgba[1];
-		cmd->color[2] = rgba[2];
-		cmd->color[3] = rgba[3];
-	} else {
-		// color white
-		cmd->color[0] = 1.0f;
-		cmd->color[1] = 1.0f;
-		cmd->color[2] = 1.0f;
-		cmd->color[3] = 1.0f;
+	if (!rgba) {
+		rgba = colorWhite;
 	}
+
+	cmd->color[0] = rgba[0];
+	cmd->color[1] = rgba[1];
+	cmd->color[2] = rgba[2];
+	cmd->color[3] = rgba[3];
 }
 
+/*
+=============
+RE_StretchPic
+=============
+*/
 void RE_StretchPic(float x, float y, float w, float h, float s1, float t1, float s2, float t2, qhandle_t hShader) {
 	stretchPicCommand_t *cmd;
+
 	if (!tr.registered) {
 		return;
 	}
-	cmd = (stretchPicCommand_t *)R_GetCommandBuffer(sizeof(stretchPicCommand_t));
+	cmd = R_GetCommandBuffer(sizeof(*cmd));
 	if (!cmd) {
 		return;
 	}
@@ -134,20 +233,119 @@ void RE_StretchPic(float x, float y, float w, float h, float s1, float t1, float
 	cmd->t2 = t2;
 }
 
+#define MODE_RED_CYAN 1
+#define MODE_RED_BLUE 2
+#define MODE_RED_GREEN 3
+#define MODE_GREEN_MAGENTA 4
+#define MODE_MAX MODE_GREEN_MAGENTA
+
+#ifndef USE_VULKAN
+static void R_SetColorMode(GLboolean *rgba, stereoFrame_t stereoFrame, int colormode) {
+	rgba[0] = rgba[1] = rgba[2] = rgba[3] = GL_TRUE;
+
+	if (colormode > MODE_MAX) {
+		if (stereoFrame == STEREO_LEFT)
+			stereoFrame = STEREO_RIGHT;
+		else if (stereoFrame == STEREO_RIGHT)
+			stereoFrame = STEREO_LEFT;
+
+		colormode -= MODE_MAX;
+	}
+
+	if (colormode == MODE_GREEN_MAGENTA) {
+		if (stereoFrame == STEREO_LEFT)
+			rgba[0] = rgba[2] = GL_FALSE;
+		else if (stereoFrame == STEREO_RIGHT)
+			rgba[1] = GL_FALSE;
+	} else {
+		if (stereoFrame == STEREO_LEFT)
+			rgba[1] = rgba[2] = GL_FALSE;
+		else if (stereoFrame == STEREO_RIGHT) {
+			rgba[0] = GL_FALSE;
+
+			if (colormode == MODE_RED_BLUE)
+				rgba[1] = GL_FALSE;
+			else if (colormode == MODE_RED_GREEN)
+				rgba[2] = GL_FALSE;
+		}
+	}
+}
+#endif
+
+/*
+====================
+RE_BeginFrame
+
+If running in stereo, RE_BeginFrame will be called twice
+for each RE_EndFrame
+====================
+*/
 void RE_BeginFrame(stereoFrame_t stereoFrame) {
 	drawBufferCommand_t *cmd;
+
 	if (!tr.registered) {
 		return;
 	}
 
-	// use the other buffers next frame, because another CPU
-	// may still be rendering into the current ones
-	// draw buffer stuff
-	cmd = (drawBufferCommand_t *)R_GetCommandBuffer(sizeof(drawBufferCommand_t));
-	if (!cmd) {
+	glState.finishCalled = qfalse;
+
+#ifdef USE_VULKAN
+	backEnd.doneBloom = qfalse;
+#endif
+
+	backEnd.color2D.u32 = ~0U;
+
+	tr.frameCount++;
+	tr.frameSceneNum = 0;
+
+	if ((cmd = R_GetCommandBuffer(sizeof(*cmd))) == NULL)
 		return;
-	}
+
 	cmd->commandId = RC_DRAW_BUFFER;
+
+#ifdef USE_VULKAN
+	tr.lastRenderCommand = RC_DRAW_BUFFER;
+#endif
+
+	if (glConfig.stereoEnabled) {
+		if (stereoFrame == STEREO_LEFT) {
+			cmd->buffer = (int)GL_BACK_LEFT;
+		} else if (stereoFrame == STEREO_RIGHT) {
+			cmd->buffer = (int)GL_BACK_RIGHT;
+		} else {
+			ri.Error(ERR_FATAL, "RE_BeginFrame: Stereo is enabled, but stereoFrame was %i", stereoFrame);
+		}
+	} else {
+		if (stereoFrame != STEREO_CENTER) {
+			ri.Error(ERR_FATAL, "RE_BeginFrame: Stereo is disabled, but stereoFrame was %i", stereoFrame);
+		}
+
+#ifdef USE_VULKAN
+		cmd->buffer = 0;
+#else
+		if (!Q_stricmp(r_drawBuffer->string, "GL_FRONT"))
+			cmd->buffer = (int)GL_FRONT;
+		else
+			cmd->buffer = (int)GL_BACK;
+#endif
+	}
+
+#ifndef USE_BUFFER_CLEAR
+#ifdef USE_VULKAN
+	if (r_fastsky->integer && vk.clearAttachment) {
+#else
+	if (r_fastsky->integer) {
+#endif
+		if (stereoFrame != STEREO_RIGHT) {
+			clearColorCommand_t *clrcmd;
+			if ((clrcmd = R_GetCommandBuffer(sizeof(*clrcmd))) == NULL)
+				return;
+			clrcmd->commandId = RC_CLEARCOLOR;
+		}
+	}
+#endif // USE_BUFFER_CLEAR
+
+	tr.refdef.stereoFrame = stereoFrame;
 }
 
 /*
@@ -158,17 +356,22 @@ Returns the number of msec spent in the back end
 =============
 */
 void RE_EndFrame(int *frontEndMsec, int *backEndMsec) {
+
 	swapBuffersCommand_t *cmd;
+
 	if (!tr.registered) {
 		return;
 	}
-	cmd = (swapBuffersCommand_t *)R_GetCommandBuffer(sizeof(swapBuffersCommand_t));
+
+	cmd = R_GetCommandBufferReserved(sizeof(*cmd), 0);
 	if (!cmd) {
 		return;
 	}
 	cmd->commandId = RC_SWAP_BUFFERS;
 
-	R_IssueRenderCommands(qtrue);
+	R_IssueRenderCommands();
+
+	R_PerformanceCounters();
 
 	R_InitNextFrame();
 
@@ -176,427 +379,89 @@ void RE_EndFrame(int *frontEndMsec, int *backEndMsec) {
 		*frontEndMsec = tr.frontEndMsec;
 	}
 	tr.frontEndMsec = 0;
+
 	if (backEndMsec) {
 		*backEndMsec = backEnd.pc.msec;
 	}
 	backEnd.pc.msec = 0;
-}
 
-/*
-==================
-RB_RenderDrawSurfList
-==================
-*/
-static void RB_RenderDrawSurfList(drawSurf_t *drawSurfs, int numDrawSurfs) {
-	shader_t *shader, *oldShader;
-	int fogNum, oldFogNum;
-	int dlighted, oldDlighted;
-	// save original time for entity shader offsets
-	float originalTime = backEnd.refdef.floatTime;
-	int entityNum;
-	int oldEntityNum = -1;
-	int oldSort = -1;
-	drawSurf_t *drawSurf;
-	int i;
+	backEnd.throttle = qfalse;
 
-	// Any mirrored or portaled views have already been drawn,
-	// so prepare to actually render the visible surfaces for this view
-	// clear the z buffer, set the modelview, etc
-	// RB_BeginDrawingView ();
-
-	// we will need to change the projection matrix before drawing
-	// 2D images again
-	backEnd.projection2D = qfalse;
-
-	// ensures that depth writes are enabled for the depth clear
-
-	// VULKAN
-	vk_clearDepthStencilAttachments();
-
-	if (backEnd.refdef.rd.rdflags & RDF_HYPERSPACE) {
-		// RB_Hyperspace();
-		// A player has predicted a teleport, but hasn't arrived yet
-		const float c = (backEnd.refdef.rd.time & 255) / 255.0f;
-		const float color[4] = {c, c, c, 1};
-
-		// so short, do we really need this?
-		vk_clearColorAttachments(color);
-
-		backEnd.isHyperspace = qtrue;
-	} else {
-		backEnd.isHyperspace = qfalse;
+	cvar_t *const postprocess[] = {
+		r_gamma, r_greyscale, r_dither, r_bloom_threshold, r_bloom_threshold_mode, r_bloom_intensity, r_bloom_modulate};
+	qboolean update = qfalse;
+	if (r_textureMode->modified) {
+		GL_TextureMode(r_textureMode->string);
+		r_textureMode->modified = qfalse;
 	}
-
-	// draw everything
-	backEnd.currentEntity = &tr.worldEntity;
-	oldShader = NULL;
-	oldFogNum = -1;
-	oldDlighted = qfalse;
-
-	backEnd.pc.c_surfaces += numDrawSurfs;
-
-	for (i = 0, drawSurf = drawSurfs; i < numDrawSurfs; i++, drawSurf++) {
-		if ((int)drawSurf->sort == oldSort) {
-			// fast path, same as previous sort
-			rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
-			continue;
-		}
-		oldSort = drawSurf->sort;
-		R_DecomposeSort(drawSurf->sort, &entityNum, &shader, &fogNum, &dlighted);
-
-		//
-		// change the tess parameters if needed
-		// a "entityMergable" shader is a shader that can have surfaces from seperate
-		// entities merged into a single batch, like smoke and blood puff sprites
-		if (shader != oldShader || fogNum != oldFogNum || dlighted != oldDlighted ||
-			(entityNum != oldEntityNum && !shader->entityMergable)) {
-			if (oldShader != NULL) {
-				RB_EndSurface();
-			}
-			RB_BeginSurface(shader, fogNum);
-			oldShader = shader;
-			oldFogNum = fogNum;
-			oldDlighted = dlighted;
-		}
-
-		//
-		// change the modelview matrix if needed
-		//
-		if (entityNum != oldEntityNum) {
-			if (entityNum != REFENTITYNUM_WORLD) {
-				backEnd.currentEntity = &backEnd.refdef.entities[entityNum];
-				backEnd.refdef.floatTime = originalTime - backEnd.currentEntity->e.shaderTime;
-				// we have to reset the shaderTime as well otherwise image animations start
-				// from the wrong frame
-				tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
-
-				// set up the transformation matrix
-				R_RotateForEntity(backEnd.currentEntity, &backEnd.viewParms, &backEnd.or);
-
-				// set up the dynamic lighting if needed
-				if (backEnd.currentEntity->needDlights) {
-					R_TransformDlights(backEnd.refdef.num_dlights, backEnd.refdef.dlights, &backEnd.or);
-				}
-
-				if (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK) {
-					// hack the depth range to prevent view model from poking into walls
-				}
-			} else {
-				backEnd.currentEntity = &tr.worldEntity;
-				backEnd.refdef.floatTime = originalTime;
-				backEnd.or = backEnd.viewParms.world;
-				// we have to reset the shaderTime as well otherwise image animations on
-				// the world (like water) continue with the wrong frame
-				tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
-				R_TransformDlights(backEnd.refdef.num_dlights, backEnd.refdef.dlights, &backEnd.or);
-			}
-
-			// VULKAN
-			set_modelview_matrix(backEnd.or.modelMatrix);
-			oldEntityNum = entityNum;
-		}
-
-		// add the triangles for this surface
-		rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
+	if (r_gamma->modified) {
+		R_SetColorMappings();
 	}
-
-	backEnd.refdef.floatTime = originalTime;
-
-	// draw the contents of the last shader batch
-	if (oldShader != NULL) {
-		RB_EndSurface();
+	for (int i = 0; i < ARRAY_LEN(postprocess); i++) {
+		update |= postprocess[i]->modified;
+		postprocess[i]->modified = qfalse;
 	}
-
-	// go back to the world modelview matrix
-	set_modelview_matrix(backEnd.viewParms.world.modelMatrix);
-
-	// darken down any stencil shadows
-	RB_ShadowFinish();
-}
-
-static void RB_StretchPic(const stretchPicCommand_t *const cmd) {
-	uint32_t numIndexes;
-	unsigned int n0;
-	unsigned int n1;
-	unsigned int n2;
-	unsigned int n3;
-
-	if (qfalse == backEnd.projection2D) {
-		int t = ri.Milliseconds();
-
-		backEnd.projection2D = qtrue;
-
-		// set 2D virtual screen size
-		// set time for 2D shaders
-		backEnd.refdef.rd.time = t;
-		backEnd.refdef.floatTime = t * 0.001f;
-	}
-
-	if (cmd->shader != tess.shader) {
-		if (tess.numIndexes) {
-			RB_EndSurface();
-		}
-		backEnd.currentEntity = &backEnd.entity2D;
-		RB_BeginSurface(cmd->shader, 0);
-	}
-
-	RB_CHECKOVERFLOW(4, 6);
-
-	n0 = tess.numVertexes;
-	n1 = n0 + 1;
-	n2 = n0 + 2;
-	n3 = n0 + 3;
-
-	numIndexes = tess.numIndexes;
-
-	tess.indexes[numIndexes] = n3;
-	tess.indexes[numIndexes + 1] = n0;
-	tess.indexes[numIndexes + 2] = n2;
-	tess.indexes[numIndexes + 3] = n2;
-	tess.indexes[numIndexes + 4] = n0;
-	tess.indexes[numIndexes + 5] = n1;
-
-	// TODO: verify does coding this way run faster in release mode ?
-	// coding this way do harm to debug version because of
-	// introduce additional 4 function call.
-	memcpy(tess.vertexColors[n0], backEnd.Color2D, 4);
-	memcpy(tess.vertexColors[n1], backEnd.Color2D, 4);
-	memcpy(tess.vertexColors[n2], backEnd.Color2D, 4);
-	memcpy(tess.vertexColors[n3], backEnd.Color2D, 4);
-
-	tess.xyz[n0][0] = cmd->x;
-	tess.xyz[n0][1] = cmd->y;
-	tess.xyz[n0][2] = 0;
-	tess.xyz[n1][0] = cmd->x + cmd->w;
-	tess.xyz[n1][1] = cmd->y;
-	tess.xyz[n1][2] = 0;
-	tess.xyz[n2][0] = cmd->x + cmd->w;
-	tess.xyz[n2][1] = cmd->y + cmd->h;
-	tess.xyz[n2][2] = 0;
-	tess.xyz[n3][0] = cmd->x;
-	tess.xyz[n3][1] = cmd->y + cmd->h;
-	tess.xyz[n3][2] = 0;
-
-	tess.texCoords[n0][0][0] = cmd->s1;
-	tess.texCoords[n0][0][1] = cmd->t1;
-
-	tess.texCoords[n1][0][0] = cmd->s2;
-	tess.texCoords[n1][0][1] = cmd->t1;
-
-	tess.texCoords[n2][0][0] = cmd->s2;
-	tess.texCoords[n2][0][1] = cmd->t2;
-
-	tess.texCoords[n3][0][0] = cmd->s1;
-	tess.texCoords[n3][0][1] = cmd->t2;
-
-	tess.numVertexes += 4;
-	tess.numIndexes += 6;
-}
-
-static void R_PerformanceCounters(void) {
-	if (r_speeds->integer == 1) {
-		ri.Printf(PRINT_ALL, "%i/%i shaders/surfs %i leafs %i verts %i/%i tris\n", backEnd.pc.c_shaders,
-				  backEnd.pc.c_surfaces, tr.pc.c_leafs, backEnd.pc.c_vertexes, backEnd.pc.c_indexes / 3,
-				  backEnd.pc.c_totalIndexes / 3);
-	} else if (r_speeds->integer == 2) {
-		ri.Printf(PRINT_ALL, "(patch) %i sin %i sclip  %i sout %i bin %i bclip %i bout\n", tr.pc.c_sphere_cull_patch_in,
-				  tr.pc.c_sphere_cull_patch_clip, tr.pc.c_sphere_cull_patch_out, tr.pc.c_box_cull_patch_in,
-				  tr.pc.c_box_cull_patch_clip, tr.pc.c_box_cull_patch_out);
-		ri.Printf(PRINT_ALL, "(md3) %i sin %i sclip  %i sout %i bin %i bclip %i bout\n", tr.pc.c_sphere_cull_md3_in,
-				  tr.pc.c_sphere_cull_md3_clip, tr.pc.c_sphere_cull_md3_out, tr.pc.c_box_cull_md3_in,
-				  tr.pc.c_box_cull_md3_clip, tr.pc.c_box_cull_md3_out);
-	} else if (r_speeds->integer == 3) {
-		ri.Printf(PRINT_ALL, "viewcluster: %i\n", tr.viewCluster);
-	} else if (r_speeds->integer == 4) {
-		if (backEnd.pc.c_dlightVertexes) {
-			ri.Printf(PRINT_ALL, "dlight srf:%i  culled:%i  verts:%i  tris:%i\n", tr.pc.c_dlightSurfaces,
-					  tr.pc.c_dlightSurfacesCulled, backEnd.pc.c_dlightVertexes, backEnd.pc.c_dlightIndexes / 3);
-		}
-	}
-
-	memset(&tr.pc, 0, sizeof(tr.pc));
-	memset(&backEnd.pc, 0, sizeof(backEnd.pc));
-}
-
-/*
-====================
-This function will be called synchronously if running without
-smp extensions, or asynchronously by another thread.
-====================
-*/
-void R_IssueRenderCommands(qboolean runPerformanceCounters) {
-	int t1;
-	const byte *data;
-
-	if (runPerformanceCounters) {
-		R_PerformanceCounters();
-	}
-
-	// actually start the commands going
-	// let it start on the new batch
-	// RB_ExecuteRenderCommands( cmdList->cmds );
-	t1 = ri.Milliseconds();
-
-	// add an end-of-list command
-	*(int *)(BE_Commands.cmds + BE_Commands.used) = RC_END_OF_LIST;
-
-	data = BE_Commands.cmds;
-
-	while (1) {
-		const int T = *(const int *)data;
-		switch (T) {
-		case RC_SET_COLOR: {
-			const setColorCommand_t *const cmd = (const setColorCommand_t *)data;
-
-			backEnd.Color2D[0] = cmd->color[0] * 255;
-			backEnd.Color2D[1] = cmd->color[1] * 255;
-			backEnd.Color2D[2] = cmd->color[2] * 255;
-			backEnd.Color2D[3] = cmd->color[3] * 255;
-
-			data += sizeof(setColorCommand_t);
-		} break;
-
-		case RC_STRETCH_PIC: {
-			const stretchPicCommand_t *const cmd = (const stretchPicCommand_t *)data;
-
-			RB_StretchPic(cmd);
-
-			data += sizeof(stretchPicCommand_t);
-		} break;
-
-		case RC_DRAW_SURFS: {
-			const drawSurfsCommand_t *const cmd = (const drawSurfsCommand_t *)data;
-
-			// RB_DrawSurfs( cmd );
-			// finish any 2D drawing if needed
-			if (tess.numIndexes) {
-				RB_EndSurface();
-			}
-
-			backEnd.refdef = cmd->refdef;
-			backEnd.viewParms = cmd->viewParms;
-
-			RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
-
-			data += sizeof(drawSurfsCommand_t);
-		} break;
-
-		case RC_DRAW_BUFFER: {
-			// data = RB_DrawBuffer( data );
-			// const drawBufferCommand_t * const cmd = (const drawBufferCommand_t *)data;
-			vk_resetGeometryBuffer();
-
-			// VULKAN
-			vk_begin_frame();
-
-			data += sizeof(drawBufferCommand_t);
-
-			// begin_frame_called = qtrue;
-		} break;
-
-		case RC_SWAP_BUFFERS: {
-			// data = RB_SwapBuffers( data );
-			// finish any 2D drawing if needed
-			RB_EndSurface();
-
-			// texture swapping test
-			if (r_showImages->integer) {
-				RB_ShowImages(tr.images, tr.numImages);
-			}
-
-			// VULKAN
-			vk_end_frame();
-
-			data += sizeof(swapBuffersCommand_t);
-		} break;
-
-		case RC_SCREENSHOT:
-			data = RB_TakeScreenshotCmd(data);
-			break;
-
-		case RC_VIDEOFRAME: {
-			const videoFrameCommand_t *const cmd = (const videoFrameCommand_t *)data;
-
-			RB_TakeVideoFrameCmd(cmd);
-
-			data += sizeof(videoFrameCommand_t);
-		} break;
-
-		case RC_END_OF_LIST:
-			// stop rendering on this thread
-			backEnd.pc.msec = ri.Milliseconds() - t1;
-
-			BE_Commands.used = 0;
-			return;
-		}
+	if (update) {
+		vk_update_post_process_pipelines();
 	}
 }
 
 /*
 =============
-
-FixRenderCommandList
-https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=493
-Arnout: this is a nasty issue. Shaders can be registered after drawsurfaces are generated
-but before the frame is rendered. This will, for the duration of one frame, cause drawsurfaces
-to be rendered with bad shaders. To fix this, need to go through all render commands and fix
-sortedIndex.
-==============
+RE_TakeVideoFrame
+=============
 */
-void FixRenderCommandList(int newShader) {
-	renderCommandList_t *cmdList = &BE_Commands;
+void RE_TakeVideoFrame(int width, int height, byte *captureBuffer, byte *encodeBuffer, qboolean motionJpeg) {
+	videoFrameCommand_t *cmd;
 
-	if (cmdList) {
-		const void *curCmd = cmdList->cmds;
-
-		while (1) {
-			switch (*(const int *)curCmd) {
-			case RC_SET_COLOR: {
-				const setColorCommand_t *sc_cmd = (const setColorCommand_t *)curCmd;
-				curCmd = (const void *)(sc_cmd + 1);
-				break;
-			}
-			case RC_STRETCH_PIC: {
-				const stretchPicCommand_t *sp_cmd = (const stretchPicCommand_t *)curCmd;
-				curCmd = (const void *)(sp_cmd + 1);
-				break;
-			}
-			case RC_DRAW_SURFS: {
-				int i;
-				drawSurf_t *drawSurf;
-				shader_t *shader;
-				int fogNum;
-				int entityNum;
-				int dlightMap;
-				int sortedIndex;
-				const drawSurfsCommand_t *ds_cmd = (const drawSurfsCommand_t *)curCmd;
-
-				for (i = 0, drawSurf = ds_cmd->drawSurfs; i < ds_cmd->numDrawSurfs; i++, drawSurf++) {
-					R_DecomposeSort(drawSurf->sort, &entityNum, &shader, &fogNum, &dlightMap);
-					sortedIndex = ((drawSurf->sort >> QSORT_SHADERNUM_SHIFT) & (MAX_SHADERS - 1));
-					if (sortedIndex >= newShader) {
-						sortedIndex++;
-						drawSurf->sort = (sortedIndex << QSORT_SHADERNUM_SHIFT) | entityNum |
-										 (fogNum << QSORT_FOGNUM_SHIFT) | (int)dlightMap;
-					}
-				}
-				curCmd = (const void *)(ds_cmd + 1);
-				break;
-			}
-			case RC_DRAW_BUFFER: {
-				const drawBufferCommand_t *db_cmd = (const drawBufferCommand_t *)curCmd;
-				curCmd = (const void *)(db_cmd + 1);
-				break;
-			}
-			case RC_SWAP_BUFFERS: {
-				const swapBuffersCommand_t *sb_cmd = (const swapBuffersCommand_t *)curCmd;
-				curCmd = (const void *)(sb_cmd + 1);
-				break;
-			}
-			case RC_END_OF_LIST:
-			default:
-				return;
-			}
-		}
+	if (!tr.registered) {
+		return;
 	}
+
+	backEnd.screenshotMask |= SCREENSHOT_AVI;
+
+	cmd = &backEnd.vcmd;
+
+	// cmd->commandId = RC_VIDEOFRAME;
+
+	cmd->width = width;
+	cmd->height = height;
+	cmd->captureBuffer = captureBuffer;
+	cmd->encodeBuffer = encodeBuffer;
+	cmd->motionJpeg = motionJpeg;
+}
+
+void RE_ThrottleBackend(void) {
+	backEnd.throttle = qtrue;
+}
+
+void RE_FinishBloom(void) {
+	finishBloomCommand_t *cmd;
+
+	if (!tr.registered) {
+		return;
+	}
+
+	cmd = R_GetCommandBuffer(sizeof(*cmd));
+	if (!cmd) {
+		return;
+	}
+
+	cmd->commandId = RC_FINISHBLOOM;
+}
+
+qboolean RE_CanMinimize(void) {
+#ifdef USE_VULKAN
+	if (vk.fboActive || vk.offscreenRender)
+		return qtrue;
+#endif
+	return qfalse;
+}
+
+const glconfig_t *RE_GetConfig(void) {
+	return &glConfig;
+}
+
+void RE_VertexLighting(qboolean allowed) {
+	tr.vertexLightingAllowed = allowed;
 }

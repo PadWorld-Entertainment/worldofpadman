@@ -15,18 +15,13 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
-along with Foobar; if not, write to the Free Software
+along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 // tr_light.c
 
-#include "tr_light.h"
-#include "ref_import.h"
-#include "tr_cvar.h"
-#include "tr_globals.h"
 #include "tr_local.h"
-#include "render_export.h"
 
 #define DLIGHT_AT_RADIUS 16
 // at the edge of a dlight's influence, this amount of light will be added
@@ -43,18 +38,25 @@ Used by both the front end (for DlightBmodel) and
 the back end (before doing the lighting calculation)
 ===============
 */
-void R_TransformDlights(int count, dlight_t *dl, const orientationr_t *const or) {
+void R_TransformDlights(int count, dlight_t *dl, orientationr_t * or) {
 	int i;
+	vec3_t temp, temp2;
 
 	for (i = 0; i < count; i++, dl++) {
-		vec3_t temp;
 		VectorSubtract(dl->origin, or->origin, temp);
 		dl->transformed[0] = DotProduct(temp, or->axis[0]);
 		dl->transformed[1] = DotProduct(temp, or->axis[1]);
 		dl->transformed[2] = DotProduct(temp, or->axis[2]);
+		if (dl->linear) {
+			VectorSubtract(dl->origin2, or->origin, temp2);
+			dl->transformed2[0] = DotProduct(temp2, or->axis[0]);
+			dl->transformed2[1] = DotProduct(temp2, or->axis[1]);
+			dl->transformed2[2] = DotProduct(temp2, or->axis[2]);
+		}
 	}
 }
 
+#ifdef USE_LEGACY_DLIGHTS
 /*
 =============
 R_DlightBmodel
@@ -64,7 +66,7 @@ Determine which dynamic lights may effect this bmodel
 */
 void R_DlightBmodel(bmodel_t *bmodel) {
 	int i, j;
-	dlight_t *dl;
+	const dlight_t *dl;
 	int mask;
 	msurface_t *surf;
 
@@ -92,7 +94,7 @@ void R_DlightBmodel(bmodel_t *bmodel) {
 		mask |= 1 << i;
 	}
 
-	tr.currentEntity->needDlights = (qboolean)(mask != 0);
+	tr.currentEntity->needDlights = (mask != 0) ? 1 : 0;
 
 	// set the dlight bits in all the surfaces
 	for (i = 0; i < bmodel->numSurfaces; i++) {
@@ -107,6 +109,7 @@ void R_DlightBmodel(bmodel_t *bmodel) {
 		}
 	}
 }
+#endif // USE_LEGACY_DLIGHTS
 
 /*
 =============================================================================
@@ -115,6 +118,10 @@ LIGHT SAMPLING
 
 =============================================================================
 */
+
+extern cvar_t *r_ambientScale;
+extern cvar_t *r_directedScale;
+extern cvar_t *r_debugLight;
 
 /*
 =================
@@ -133,7 +140,7 @@ static void R_SetupEntityLightingGrid(trRefEntity_t *ent) {
 	float totalFactor;
 
 	if (ent->e.renderfx & RF_LIGHTING_ORIGIN) {
-		// seperate lightOrigins are needed so an object that is
+		// separate lightOrigins are needed so an object that is
 		// sinking into the ground can still be lit, and so
 		// multi-part models can be lit identically
 		VectorCopy(ent->e.lightingOrigin, lightOrigin);
@@ -150,7 +157,7 @@ static void R_SetupEntityLightingGrid(trRefEntity_t *ent) {
 		frac[i] = v - pos[i];
 		if (pos[i] < 0) {
 			pos[i] = 0;
-		} else if (pos[i] >= tr.world->lightGridBounds[i] - 1) {
+		} else if (pos[i] > tr.world->lightGridBounds[i] - 1) {
 			pos[i] = tr.world->lightGridBounds[i] - 1;
 		}
 	}
@@ -159,7 +166,7 @@ static void R_SetupEntityLightingGrid(trRefEntity_t *ent) {
 	VectorClear(ent->directedLight);
 	VectorClear(direction);
 
-	assert(tr.world->lightGridData); // bk010103 - NULL with -nolight maps
+	assert(tr.world->lightGridData); // NULL with -nolight maps
 
 	// trilerp the light value
 	gridStep[0] = 8;
@@ -173,13 +180,13 @@ static void R_SetupEntityLightingGrid(trRefEntity_t *ent) {
 		byte *data;
 		int lat, lng;
 		vec3_t normal;
-#if idppc
-		float d0, d1, d2, d3, d4, d5;
-#endif
 		factor = 1.0;
 		data = gridData;
 		for (j = 0; j < 3; j++) {
 			if (i & (1 << j)) {
+				if (pos[j] + 1 > tr.world->lightGridBounds[j] - 1) {
+					break; // ignore values outside lightgrid
+				}
 				factor *= frac[j];
 				data += gridStep[j];
 			} else {
@@ -187,26 +194,15 @@ static void R_SetupEntityLightingGrid(trRefEntity_t *ent) {
 			}
 		}
 
+		if (j != 3) {
+			continue;
+		}
+
 		if (!(data[0] + data[1] + data[2])) {
 			continue; // ignore samples in walls
 		}
 		totalFactor += factor;
-#if idppc
-		d0 = data[0];
-		d1 = data[1];
-		d2 = data[2];
-		d3 = data[3];
-		d4 = data[4];
-		d5 = data[5];
 
-		ent->ambientLight[0] += factor * d0;
-		ent->ambientLight[1] += factor * d1;
-		ent->ambientLight[2] += factor * d2;
-
-		ent->directedLight[0] += factor * d3;
-		ent->directedLight[1] += factor * d4;
-		ent->directedLight[2] += factor * d5;
-#else
 		ent->ambientLight[0] += factor * data[0];
 		ent->ambientLight[1] += factor * data[1];
 		ent->ambientLight[2] += factor * data[2];
@@ -214,7 +210,7 @@ static void R_SetupEntityLightingGrid(trRefEntity_t *ent) {
 		ent->directedLight[0] += factor * data[3];
 		ent->directedLight[1] += factor * data[4];
 		ent->directedLight[2] += factor * data[5];
-#endif
+
 		lat = data[7];
 		lng = data[6];
 		lat *= (FUNCTABLE_SIZE / 256);
@@ -248,7 +244,7 @@ static void R_SetupEntityLightingGrid(trRefEntity_t *ent) {
 LogLight
 ===============
 */
-static void LogLight(trRefEntity_t *ent) {
+static void LogLight(const trRefEntity_t *ent) {
 	int max1, max2;
 
 	if (!(ent->e.renderfx & RF_FIRST_PERSON)) {
@@ -282,12 +278,15 @@ by the Calc_* functions
 */
 void R_SetupEntityLighting(const trRefdef_t *refdef, trRefEntity_t *ent) {
 	int i;
-	dlight_t *dl;
+	const dlight_t *dl;
 	float power;
 	vec3_t dir;
 	float d;
 	vec3_t lightDir;
 	vec3_t lightOrigin;
+#ifdef USE_PMLIGHT
+	vec3_t shadowLightDir;
+#endif
 
 	// lighting calculations
 	if (ent->lightingCalculated) {
@@ -299,7 +298,7 @@ void R_SetupEntityLighting(const trRefdef_t *refdef, trRefEntity_t *ent) {
 	// trace a sample point down to find ambient light
 	//
 	if (ent->e.renderfx & RF_LIGHTING_ORIGIN) {
-		// seperate lightOrigins are needed so an object that is
+		// separate lightOrigins are needed so an object that is
 		// sinking into the ground can still be lit, and so
 		// multi-part models can be lit identically
 		VectorCopy(ent->e.lightingOrigin, lightOrigin);
@@ -308,7 +307,7 @@ void R_SetupEntityLighting(const trRefdef_t *refdef, trRefEntity_t *ent) {
 	}
 
 	// if NOWORLDMODEL, only use dynamic lights (menu system, etc)
-	if (!(refdef->rd.rdflags & RDF_NOWORLDMODEL) && tr.world->lightGridData) {
+	if (!(refdef->rdflags & RDF_NOWORLDMODEL) && tr.world->lightGridData) {
 		R_SetupEntityLightingGrid(ent);
 	} else {
 		ent->ambientLight[0] = ent->ambientLight[1] = ent->ambientLight[2] = tr.identityLight * 150;
@@ -329,21 +328,43 @@ void R_SetupEntityLighting(const trRefdef_t *refdef, trRefEntity_t *ent) {
 	//
 	d = VectorLength(ent->directedLight);
 	VectorScale(ent->lightDir, d, lightDir);
+#ifdef USE_PMLIGHT
+	if (r_dlightMode->integer == 2) {
+		// only direct lights
+		// but we need to deal with shadow light direction
+		VectorCopy(lightDir, shadowLightDir);
+		if (r_shadows->integer == 2) {
+			for (i = 0; i < refdef->num_dlights; i++) {
+				dl = &refdef->dlights[i];
+				if (dl->linear) // no support for linear lights atm
+					continue;
+				VectorSubtract(dl->origin, lightOrigin, dir);
+				d = VectorNormalize(dir);
+				power = DLIGHT_AT_RADIUS * (dl->radius * dl->radius);
+				if (d < DLIGHT_MINIMUM_RADIUS) {
+					d = DLIGHT_MINIMUM_RADIUS;
+				}
+				d = power / (d * d);
+				VectorMA(shadowLightDir, d, dir, shadowLightDir);
+			}
+		} // if ( r_shadows->integer == 2 )
+	} // if ( r_dlightMode->integer == 2 )
+	else
+#endif
+		for (i = 0; i < refdef->num_dlights; i++) {
+			dl = &refdef->dlights[i];
+			VectorSubtract(dl->origin, lightOrigin, dir);
+			d = VectorNormalize(dir);
 
-	for (i = 0; i < refdef->num_dlights; i++) {
-		dl = &refdef->dlights[i];
-		VectorSubtract(dl->origin, lightOrigin, dir);
-		d = VectorNormalize(dir);
+			power = DLIGHT_AT_RADIUS * (dl->radius * dl->radius);
+			if (d < DLIGHT_MINIMUM_RADIUS) {
+				d = DLIGHT_MINIMUM_RADIUS;
+			}
+			d = power / (d * d);
 
-		power = DLIGHT_AT_RADIUS * (dl->radius * dl->radius);
-		if (d < DLIGHT_MINIMUM_RADIUS) {
-			d = DLIGHT_MINIMUM_RADIUS;
+			VectorMA(ent->directedLight, d, dl->color, ent->directedLight);
+			VectorMA(lightDir, d, dir, lightDir);
 		}
-		d = power / (d * d);
-
-		VectorMA(ent->directedLight, d, dl->color, ent->directedLight);
-		VectorMA(lightDir, d, dir, lightDir);
-	}
 
 	// clamp ambient
 	for (i = 0; i < 3; i++) {
@@ -357,26 +378,40 @@ void R_SetupEntityLighting(const trRefdef_t *refdef, trRefEntity_t *ent) {
 	}
 
 	// save out the byte packet version
-	ent->ambientLightRGBA[0] = (unsigned char)(ent->ambientLight[0]);
-	ent->ambientLightRGBA[1] = (unsigned char)(ent->ambientLight[1]);
-	ent->ambientLightRGBA[2] = (unsigned char)(ent->ambientLight[2]);
-	ent->ambientLightRGBA[3] = 0xff;
+	((byte *)&ent->ambientLightInt)[0] =
+		myftol(ent->ambientLight[0]); // -EC-: don't use ri.ftol to avoid precision losses
+	((byte *)&ent->ambientLightInt)[1] = myftol(ent->ambientLight[1]);
+	((byte *)&ent->ambientLightInt)[2] = myftol(ent->ambientLight[2]);
+	((byte *)&ent->ambientLightInt)[3] = 0xff;
 
 	// transform the direction to local space
 	VectorNormalize(lightDir);
 	ent->lightDir[0] = DotProduct(lightDir, ent->e.axis[0]);
 	ent->lightDir[1] = DotProduct(lightDir, ent->e.axis[1]);
 	ent->lightDir[2] = DotProduct(lightDir, ent->e.axis[2]);
+
+#ifdef USE_PMLIGHT
+	if (r_shadows->integer == 2 && r_dlightMode->integer == 2) {
+		VectorNormalize(shadowLightDir);
+		ent->shadowLightDir[0] = DotProduct(shadowLightDir, ent->e.axis[0]);
+		ent->shadowLightDir[1] = DotProduct(shadowLightDir, ent->e.axis[1]);
+		ent->shadowLightDir[2] = DotProduct(shadowLightDir, ent->e.axis[2]);
+	}
+#endif
 }
 
-int RE_LightForPoint(vec3_t point, vec3_t ambientLight, vec3_t directedLight, vec3_t lightDir) {
+/*
+=================
+R_LightForPoint
+=================
+*/
+int R_LightForPoint(vec3_t point, vec3_t ambientLight, vec3_t directedLight, vec3_t lightDir) {
 	trRefEntity_t ent;
 
-	// bk010103 - this segfaults with -nolight maps
 	if (tr.world->lightGridData == NULL)
 		return qfalse;
 
-	memset(&ent, 0, sizeof(ent));
+	Com_Memset(&ent, 0, sizeof(ent));
 	VectorCopy(point, ent.e.origin);
 	R_SetupEntityLightingGrid(&ent);
 	VectorCopy(ent.ambientLight, ambientLight);
