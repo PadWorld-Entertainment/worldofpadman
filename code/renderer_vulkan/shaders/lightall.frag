@@ -276,13 +276,13 @@ void main() {
 		int sunMode = int(sunDir.w + 0.5);
 
 		if (sunMode == 1) {
-			float sunFacing = smoothstep(0.0, 0.15, max(dot(N, Lsun), 0.0));
-			float litFactor = mix(1.0 - clamp(sunColor.a, 0.0, 0.9), 1.0, shadowVal * sunFacing);
-			base.rgb *= litFactor;
+			float shadowMod = shadowVal * sunNL;
+			float ambFloor = clamp(sunColor.a, 0.0, 1.0);
+			base.rgb *= mix(ambFloor, 1.0, shadowMod);
 		} else if (sunMode >= 2) {
-			float shadowFloor = mix(1.0 - clamp(sunColor.a * 0.65, 0.0, 0.75), 1.0, shadowVal);
+			float sunAtten = shadowVal * sunNL * sunNL;
 			vec3 sunSpec = vec3(0.0);
-			if ((lightall_flags & FLAG_SPECULARMAP) != 0 && sunNL > 0.0) {
+			if ((lightall_flags & FLAG_SPECULARMAP) != 0 && sunAtten > 0.0) {
 				vec4 specSample = texture(specularMap, tc) * specularScale;
 				float roughness = clamp(1.0 - clamp(specSample.a, 0.05, 0.99), 0.04, 1.0);
 				float a = roughness * roughness;
@@ -295,7 +295,7 @@ void main() {
 				vec3 Fsun = specSample.rgb + (1.0 - specSample.rgb) * pow(1.0 - LHsun, 5.0);
 				sunSpec = min(Fsun * (Dsun * 0.25), vec3(2.0));
 			}
-			base.rgb = base.rgb * shadowFloor + (diffuse.rgb + sunSpec) * sunColor.rgb * (sunNL * shadowVal * 0.5);
+			base.rgb += (diffuse.rgb + sunSpec) * sunColor.rgb * sunAtten;
 		}
 	}
 

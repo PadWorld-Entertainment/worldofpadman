@@ -416,6 +416,14 @@ static void record_image_layout_transition(VkCommandBuffer command_buffer, VkIma
 		src_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
 		barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
 		break;
+	case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
+		src_stage = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+		barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+		break;
+	case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL:
+		src_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+		barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+		break;
 	case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR:
 		src_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
 		barrier.srcAccessMask = VK_ACCESS_NONE;
@@ -434,7 +442,12 @@ static void record_image_layout_transition(VkCommandBuffer command_buffer, VkIma
 		break;
 	case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
 		dst_stage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-		barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+		barrier.dstAccessMask =
+			VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+		break;
+	case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL:
+		dst_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+		barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 		break;
 	case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR:
 		dst_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -10019,7 +10032,7 @@ static float vk_filmic_tonemap(float x) {
 }
 
 void vk_post_process(void) {
-	qboolean toneMapOn, autoExpOn, ssaoOn, sunRaysOn, camExpOn;
+	qboolean toneMapOn, autoExpOn, ssaoOn, sunRaysOn;
 	float sunUV[2] = {0.5f, 0.5f};
 	float sunDot;
 	static int lastExpFrame = -100;
@@ -10034,9 +10047,8 @@ void vk_post_process(void) {
 	ssaoOn = (r_ssao->integer && backEnd.ssaoActive) ? qtrue : qfalse;
 	sunDot = DotProduct(backEnd.refdef.sunDir, backEnd.viewParms.or.axis[0]);
 	sunRaysOn = (r_drawSunRays->integer && sunDot > 0.25f) ? qtrue : qfalse;
-	camExpOn = (r_cameraExposure->value != 0.0f) ? qtrue : qfalse;
 
-	if (!toneMapOn && !ssaoOn && !sunRaysOn && !camExpOn) {
+	if (!toneMapOn && !ssaoOn && !sunRaysOn) {
 		backEnd.donePostProcess = qtrue;
 		return;
 	}
@@ -10084,9 +10096,9 @@ void vk_post_process(void) {
 		sunExtractParms[1] = sunUV[1];
 		sunExtractParms[2] = (float)vk.sunrays.width / (float)MAX(vk.sunrays.height, 1U);
 		sunExtractParms[3] = strength * 0.65f;
-		sunExtractParms[4] = MAX(backEnd.refdef.sunCol[0], 0.5f);
-		sunExtractParms[5] = MAX(backEnd.refdef.sunCol[1], 0.45f);
-		sunExtractParms[6] = MAX(backEnd.refdef.sunCol[2], 0.35f);
+		sunExtractParms[4] = Com_Clamp(0.2f, 1.2f, backEnd.refdef.sunCol[0]);
+		sunExtractParms[5] = Com_Clamp(0.2f, 1.2f, backEnd.refdef.sunCol[1]);
+		sunExtractParms[6] = Com_Clamp(0.2f, 1.2f, backEnd.refdef.sunCol[2]);
 		sunExtractParms[7] = 0.0008f;
 
 		Com_Memset(&info, 0, sizeof(info));
@@ -10261,7 +10273,7 @@ void vk_post_process(void) {
 		toneParms[6] = powf(2.0f, r_cameraExposure->value - (autoExpOn ? 1.0f : 0.0f));
 		toneParms[7] = (float)flags;
 
-		toneParms[8] = powf(2.0f, r_cameraExposure->value);
+		toneParms[8] = 1.0f;
 		toneParms[9] = 0.85f;
 		toneParms[10] = 1.0f;
 		toneParms[11] = 0.0f;

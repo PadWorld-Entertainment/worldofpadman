@@ -1709,12 +1709,16 @@ void R_RenderSunShadowMaps(const refdef_t *fd) {
 		VectorNormalize(sunDir);
 	}
 
-	VectorCopy(tr.sunLight, sunCol);
-	if (VectorLengthSquared(sunCol) < 0.0001f || r_forceSun->integer) {
-		VectorSet(sunCol, 1.0f, 0.95f, 0.85f);
-	}
-	if (r_forceSun->integer) {
-		VectorScale(sunCol, r_forceSunLightScale->value, sunCol);
+	{
+		const float sunScale = powf(2.0f, (float)(r_mapOverBrightBits->integer - tr.overbrightBits)) / 255.0f;
+		if (VectorLengthSquared(tr.sunLight) < 0.0001f) {
+			VectorSet(sunCol, 1.0f, 0.95f, 0.85f);
+		} else {
+			VectorScale(tr.sunLight, sunScale, sunCol);
+		}
+		if (r_forceSun->integer) {
+			VectorScale(sunCol, r_forceSunLightScale->value, sunCol);
+		}
 	}
 
 	tr.refdef.sunDir[0] = sunDir[0];
@@ -1725,7 +1729,8 @@ void R_RenderSunShadowMaps(const refdef_t *fd) {
 	tr.refdef.sunCol[0] = sunCol[0];
 	tr.refdef.sunCol[1] = sunCol[1];
 	tr.refdef.sunCol[2] = sunCol[2];
-	tr.refdef.sunCol[3] = tr.sunShadows ? tr.sunShadowScale : 0.5f;
+	tr.refdef.sunCol[3] =
+		r_forceSun->integer ? r_forceSunAmbientScale->value : (tr.sunShadows ? tr.sunShadowScale : 0.5f);
 
 	VectorScale(sunCol, r_forceSunAmbientScale->value * 0.25f, tr.refdef.sunAmbCol);
 	tr.refdef.sunAmbCol[3] = 1.0f;
