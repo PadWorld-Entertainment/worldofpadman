@@ -922,9 +922,7 @@ void CG_AddLFsToScreen(void) {
 
 			VectorRotate(cg.skylensflare_dir, wopSkyAxis, tmpv32);
 		} else {
-			tmpv32[0] = cg.skylensflare_dir[0];
-			tmpv32[1] = cg.skylensflare_dir[1];
-			tmpv32[2] = cg.skylensflare_dir[2];
+			VectorCopy(cg.skylensflare_dir, tmpv32);
 		}
 
 		CG_AddLFToDrawList(cg.skylensflare, tmpv3, tmpv32);
