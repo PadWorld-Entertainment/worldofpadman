@@ -558,8 +558,8 @@ static void R_RecursiveWorldNode(mnode_t *node, unsigned int planeBits, unsigned
 	do {
 		unsigned int newDlights[2];
 
-		// if the node wasn't marked as potentially visible, exit
-		if (node->visframe != tr.visCount) {
+		// Shadow casters can be outside the camera's potentially visible set.
+		if (!tr.viewParms.isShadowMap && node->visframe != tr.visCount) {
 			return;
 		}
 
@@ -866,7 +866,9 @@ void R_AddWorldSurfaces(void) {
 	tr.shiftedEntityNum = tr.currentEntityNum << QSORT_REFENTITYNUM_SHIFT;
 
 	// determine which leaves are in the PVS / areamask
-	R_MarkLeaves();
+	if (!tr.viewParms.isShadowMap) {
+		R_MarkLeaves();
+	}
 
 	// clear out the visible min/max
 	ClearBounds(tr.viewParms.visBounds[0], tr.viewParms.visBounds[1]);

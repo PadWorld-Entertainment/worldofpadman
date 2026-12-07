@@ -3230,6 +3230,7 @@ static int CollapseStagesToLightall(int numStages) {
 	int normalIdx = -1;
 	int specIdx = -1;
 	qboolean isParallax = qfalse;
+	qboolean interveningStage = qfalse;
 	uint32_t lightallFlags = 0;
 	image_t *diffuseImg;
 	image_t *normalImg = NULL;
@@ -3297,12 +3298,19 @@ static int CollapseStagesToLightall(int numStages) {
 			if (specIdx < 0) {
 				specIdx = j;
 			}
-		} else if (lightmapIdx < 0 && st->bundle[0].lightmap != LIGHTMAP_INDEX_NONE) {
-			const unsigned blendBits = st->stateBits & GLS_BLEND_BITS;
-			if (blendBits == (GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO) ||
-				blendBits == (GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR)) {
-				lightmapIdx = j;
+		} else {
+			if (lightmapIdx < 0 && st->bundle[0].lightmap != LIGHTMAP_INDEX_NONE) {
+				const unsigned blendBits = st->stateBits & GLS_BLEND_BITS;
+				if (blendBits == (GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO) ||
+					blendBits == (GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR)) {
+					// The lightmap modulates the result of the preceding blend stages.
+					if (interveningStage) {
+						return StripAuxiliaryMaterialStages(numStages);
+					}
+					lightmapIdx = j;
+				}
 			}
+			interveningStage = qtrue;
 		}
 	}
 
