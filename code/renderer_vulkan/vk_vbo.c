@@ -746,14 +746,14 @@ static void qsort_int(int *a, const int n) {
 	int i, j;
 
 	if (n < 32) { // CUTOFF
-		for (i = 1; i < n + 1; i++) {
+		for (i = 1; i <= n; i++) {
+			const int key = a[i];
 			j = i;
-			while (j > 0 && a[j] < a[j - 1]) {
-				temp = a[j];
+			while (j > 0 && a[j - 1] > key) {
 				a[j] = a[j - 1];
-				a[j - 1] = temp;
 				j--;
 			}
+			a[j] = key;
 		}
 		return;
 	}
@@ -869,9 +869,19 @@ void VBO_PrepareQueues(void) {
 
 	vbo->items_queue[vbo->items_queue_count] = 0; // terminate run
 
-	// sort items so we can scan for longest runs
-	if (vbo->items_queue_count > 1)
-		qsort_int(vbo->items_queue, vbo->items_queue_count - 1);
+	// sort items if not already non-decreasing so we can scan for longest runs
+	if (vbo->items_queue_count > 1) {
+		qboolean sorted = qtrue;
+		for (i = 1; i < vbo->items_queue_count; i++) {
+			if (vbo->items_queue[i] < vbo->items_queue[i - 1]) {
+				sorted = qfalse;
+				break;
+			}
+		}
+		if (!sorted) {
+			qsort_int(vbo->items_queue, vbo->items_queue_count - 1);
+		}
+	}
 
 	vbo->soft_buffer_indexes = 0;
 	vbo->ibo_items_count = 0;

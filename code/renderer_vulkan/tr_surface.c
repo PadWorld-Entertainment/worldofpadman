@@ -670,7 +670,7 @@ static void VectorArrayNormalize(vec4_t *normals, unsigned int count) {
 /*
 ** LerpMeshVertexes
 */
-static void LerpMeshVertexes_scalar(md3Surface_t *surf, float backlerp) {
+static void LerpMeshVertexes_scalar(md3Surface_t *surf, float backlerp, qboolean needNormal) {
 	short *oldXyz, *newXyz, *oldNormals, *newNormals;
 	float *outXyz, *outNormal;
 	float oldXyzScale, newXyzScale;
@@ -685,33 +685,33 @@ static void LerpMeshVertexes_scalar(md3Surface_t *surf, float backlerp) {
 	newXyz = (short *)((byte *)surf + surf->ofsXyzNormals) + (backEnd.currentEntity->e.frame * surf->numVerts * 4);
 	newNormals = newXyz + 3;
 
-	newXyzScale = MD3_XYZ_SCALE * (1.0 - backlerp);
-	newNormalScale = 1.0 - backlerp;
+	newXyzScale = MD3_XYZ_SCALE * (1.0f - backlerp);
+	newNormalScale = 1.0f - backlerp;
 
 	numVerts = surf->numVerts;
 
-	if (backlerp == 0) {
+	if (backlerp == 0.0f) {
 		//
 		// just copy the vertexes
 		//
 		for (vertNum = 0; vertNum < numVerts; vertNum++, newXyz += 4, newNormals += 4, outXyz += 4, outNormal += 4) {
-
 			outXyz[0] = newXyz[0] * newXyzScale;
 			outXyz[1] = newXyz[1] * newXyzScale;
 			outXyz[2] = newXyz[2] * newXyzScale;
 
-			lat = (newNormals[0] >> 8) & 0xff;
-			lng = (newNormals[0] & 0xff);
-			lat *= (FUNCTABLE_SIZE / 256);
-			lng *= (FUNCTABLE_SIZE / 256);
+			if (needNormal) {
+				lat = ((unsigned)newNormals[0] >> 8) & 0xff;
+				lng = ((unsigned)newNormals[0]) & 0xff;
+				lat <<= 2;
+				lng <<= 2;
 
-			// decode X as cos( lat ) * sin( long )
-			// decode Y as sin( lat ) * sin( long )
-			// decode Z as cos( long )
-
-			outNormal[0] = tr.sinTable[(lat + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK] * tr.sinTable[lng];
-			outNormal[1] = tr.sinTable[lat] * tr.sinTable[lng];
-			outNormal[2] = tr.sinTable[(lng + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK];
+				// decode X as cos( lat ) * sin( long )
+				// decode Y as sin( lat ) * sin( long )
+				// decode Z as cos( long )
+				outNormal[0] = tr.sinTable[(lat + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK] * tr.sinTable[lng];
+				outNormal[1] = tr.sinTable[lat] * tr.sinTable[lng];
+				outNormal[2] = tr.sinTable[(lng + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK];
+			}
 		}
 	} else {
 		//
@@ -733,36 +733,43 @@ static void LerpMeshVertexes_scalar(md3Surface_t *surf, float backlerp) {
 			outXyz[1] = oldXyz[1] * oldXyzScale + newXyz[1] * newXyzScale;
 			outXyz[2] = oldXyz[2] * oldXyzScale + newXyz[2] * newXyzScale;
 
-			// FIXME: interpolate lat/long instead?
-			lat = (newNormals[0] >> 8) & 0xff;
-			lng = (newNormals[0] & 0xff);
-			lat *= 4;
-			lng *= 4;
-			uncompressedNewNormal[0] = tr.sinTable[(lat + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK] * tr.sinTable[lng];
-			uncompressedNewNormal[1] = tr.sinTable[lat] * tr.sinTable[lng];
-			uncompressedNewNormal[2] = tr.sinTable[(lng + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK];
+			if (needNormal) {
+				lat = ((unsigned)newNormals[0] >> 8) & 0xff;
+				lng = ((unsigned)newNormals[0]) & 0xff;
+				lat <<= 2;
+				lng <<= 2;
+				uncompressedNewNormal[0] =
+					tr.sinTable[(lat + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK] * tr.sinTable[lng];
+				uncompressedNewNormal[1] = tr.sinTable[lat] * tr.sinTable[lng];
+				uncompressedNewNormal[2] = tr.sinTable[(lng + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK];
 
-			lat = (oldNormals[0] >> 8) & 0xff;
-			lng = (oldNormals[0] & 0xff);
-			lat *= 4;
-			lng *= 4;
+				lat = ((unsigned)oldNormals[0] >> 8) & 0xff;
+				lng = ((unsigned)oldNormals[0]) & 0xff;
+				lat <<= 2;
+				lng <<= 2;
+				uncompressedOldNormal[0] =
+					tr.sinTable[(lat + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK] * tr.sinTable[lng];
+				uncompressedOldNormal[1] = tr.sinTable[lat] * tr.sinTable[lng];
+				uncompressedOldNormal[2] = tr.sinTable[(lng + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK];
 
-			uncompressedOldNormal[0] = tr.sinTable[(lat + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK] * tr.sinTable[lng];
-			uncompressedOldNormal[1] = tr.sinTable[lat] * tr.sinTable[lng];
-			uncompressedOldNormal[2] = tr.sinTable[(lng + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK];
-
-			outNormal[0] = uncompressedOldNormal[0] * oldNormalScale + uncompressedNewNormal[0] * newNormalScale;
-			outNormal[1] = uncompressedOldNormal[1] * oldNormalScale + uncompressedNewNormal[1] * newNormalScale;
-			outNormal[2] = uncompressedOldNormal[2] * oldNormalScale + uncompressedNewNormal[2] * newNormalScale;
-
-			//			VectorNormalize (outNormal);
+				outNormal[0] = uncompressedOldNormal[0] * oldNormalScale + uncompressedNewNormal[0] * newNormalScale;
+				outNormal[1] = uncompressedOldNormal[1] * oldNormalScale + uncompressedNewNormal[1] * newNormalScale;
+				outNormal[2] = uncompressedOldNormal[2] * oldNormalScale + uncompressedNewNormal[2] * newNormalScale;
+			}
 		}
-		VectorArrayNormalize((vec4_t *)tess.normal[tess.numVertexes], numVerts);
+		if (needNormal) {
+			VectorArrayNormalize((vec4_t *)tess.normal[tess.numVertexes], numVerts);
+		}
 	}
 }
 
 static void LerpMeshVertexes(md3Surface_t *surf, float backlerp) {
-	LerpMeshVertexes_scalar(surf, backlerp);
+#ifdef USE_TESS_NEEDS_NORMAL
+	const qboolean needNormal = (!backEnd.depthPass && tess.needsNormal) ? qtrue : qfalse;
+#else
+	const qboolean needNormal = !backEnd.depthPass ? qtrue : qfalse;
+#endif
+	LerpMeshVertexes_scalar(surf, backlerp, needNormal);
 }
 
 /*
@@ -801,18 +808,22 @@ static void RB_SurfaceMesh(md3Surface_t *surface) {
 	indexes = surface->numTriangles * 3;
 	Bob = tess.numIndexes;
 	Doug = tess.numVertexes;
-	for (j = 0; j < indexes; j++) {
-		tess.indexes[Bob + j] = Doug + triangles[j];
+	if (Doug == 0) {
+		Com_Memcpy(tess.indexes + Bob, triangles, indexes * sizeof(glIndex_t));
+	} else {
+		for (j = 0; j < indexes; j++) {
+			tess.indexes[Bob + j] = Doug + triangles[j];
+		}
 	}
 	tess.numIndexes += indexes;
 
 	texCoords = (float *)((byte *)surface + surface->ofsSt);
 
 	numVerts = surface->numVerts;
-	for (j = 0; j < numVerts; j++) {
-		tess.texCoords[0][Doug + j][0] = texCoords[j * 2 + 0];
-		tess.texCoords[0][Doug + j][1] = texCoords[j * 2 + 1];
-		// FIXME: fill in lightmapST for completeness?
+	if (!backEnd.depthPass ||
+		(tess.shader && tess.shader->numUnfoggedPasses > 0 && tess.shader->stages[0] &&
+		 (tess.shader->stages[0]->stateBits & GLS_ATEST_BITS) != 0)) {
+		Com_Memcpy(tess.texCoords[0][Doug], texCoords, numVerts * sizeof(vec2_t));
 	}
 
 	tess.numVertexes += surface->numVerts;

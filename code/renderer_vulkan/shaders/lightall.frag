@@ -132,10 +132,13 @@ float ParallaxShadowFactor(vec2 uv, vec3 lightTS, float depthScale) {
 
 void main() {
 	vec3 N = length(frag_normal) > 1e-5 ? normalize(frag_normal) : vec3(0.0, 0.0, 1.0);
-	vec3 T = length(frag_tangent.xyz) > 1e-5 ? normalize(frag_tangent.xyz) : vec3(1.0, 0.0, 0.0);
-	T = length(T - N * dot(N, T)) > 1e-5 ? normalize(T - N * dot(N, T)) : T;
-	vec3 B = cross(N, T) * (frag_tangent.w < 0.0 ? -1.0 : 1.0);
-	mat3 TBN = mat3(T, B, N);
+	mat3 TBN = mat3(1.0);
+	if ((lightall_flags & (FLAG_NORMALMAP | FLAG_PARALLAXMAP)) != 0) {
+		vec3 T = length(frag_tangent.xyz) > 1e-5 ? normalize(frag_tangent.xyz) : vec3(1.0, 0.0, 0.0);
+		T = length(T - N * dot(N, T)) > 1e-5 ? normalize(T - N * dot(N, T)) : T;
+		vec3 B = cross(N, T) * (frag_tangent.w < 0.0 ? -1.0 : 1.0);
+		TBN = mat3(T, B, N);
+	}
 
 	vec3 V = length(frag_view) > 1e-5 ? normalize(frag_view) : N;
 	vec2 tc = frag_tex_coord0;

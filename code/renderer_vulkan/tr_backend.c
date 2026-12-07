@@ -927,6 +927,7 @@ static void RB_RenderDepthSurfList(drawSurf_t *drawSurfs, int numDrawSurfs, qboo
 
 	rb_depthIsSunShadow = isSunShadow;
 	rb_depthIsPshadow = isPshadow;
+	backEnd.depthPass = qtrue;
 	RB_SetStageIteratorOverride(RB_StageIteratorDepth);
 
 	backEnd.currentEntity = &tr.worldEntity;
@@ -984,6 +985,7 @@ static void RB_RenderDepthSurfList(drawSurf_t *drawSurfs, int numDrawSurfs, qboo
 	}
 
 	RB_SetStageIteratorOverride(NULL);
+	backEnd.depthPass = qfalse;
 	rb_depthIsSunShadow = qfalse;
 	rb_depthIsPshadow = qfalse;
 
@@ -1129,6 +1131,7 @@ static const void *RB_DrawSurfs(const void *data) {
 	backEnd.sunShadowsActive = qfalse;
 	backEnd.ssaoActive = qfalse;
 	backEnd.depthPrepassRan = qfalse;
+	backEnd.depthPass = qfalse;
 
 #ifdef USE_VBO
 	VBO_UnBind();
@@ -1513,6 +1516,7 @@ static const void *RB_SwapBuffers(const void *data) {
 	backEnd.donePostProcess = qfalse;
 	backEnd.ssaoActive = qfalse;
 	backEnd.depthPrepassRan = qfalse;
+	backEnd.depthPass = qfalse;
 
 	return (const void *)(cmd + 1);
 }

@@ -1178,6 +1178,7 @@ typedef struct {
 	qboolean sunShadowsActive;
 	qboolean ssaoActive;
 	qboolean depthPrepassRan;
+	qboolean depthPass;
 
 } backEndState_t;
 

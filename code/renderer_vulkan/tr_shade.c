@@ -225,14 +225,14 @@ void RB_BeginSurface(shader_t *shader, int fogNum, int cubemapIndex) {
 
 #ifdef USE_TESS_NEEDS_NORMAL
 #ifdef USE_PMLIGHT
-	tess.needsNormal = state->needsNormal || tess.dlightPass || r_shownormals->integer;
+	tess.needsNormal = !backEnd.depthPass && (state->needsNormal || tess.dlightPass || r_shownormals->integer);
 #else
-	tess.needsNormal = state->needsNormal || r_shownormals->integer;
+	tess.needsNormal = !backEnd.depthPass && (state->needsNormal || r_shownormals->integer);
 #endif
 #endif
 
 #ifdef USE_TESS_NEEDS_ST2
-	tess.needsST2 = state->needsST2;
+	tess.needsST2 = !backEnd.depthPass && state->needsST2;
 #endif
 
 	tess.numIndexes = 0;

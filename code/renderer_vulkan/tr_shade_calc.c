@@ -895,23 +895,31 @@ RB_CalcEnvironmentTexCoordsFPscr
 static void RB_CalcEnvironmentTexCoordsFPscr(float *st) {
 	int i;
 	const float *v, *normal;
-	vec3_t viewer, reflected;
-	float d;
+	const float ox = backEnd.or.viewOrigin[0];
+	const float oy = backEnd.or.viewOrigin[1];
+	const float oz = backEnd.or.viewOrigin[2];
 
 	v = tess.xyz[0];
 	normal = tess.normal[0];
 
 	for (i = 0; i < tess.numVertexes; i++, v += 4, normal += 4, st += 2) {
-		VectorSubtract(backEnd.or.viewOrigin, v, viewer);
-		VectorNormalizeFast(viewer);
+		float vx = ox - v[0];
+		float vy = oy - v[1];
+		float vz = oz - v[2];
+		const float invLen = Q_rsqrt(vx * vx + vy * vy + vz * vz + 1e-12f);
+		float d2, ry, rz;
 
-		d = DotProduct(normal, viewer);
+		vx *= invLen;
+		vy *= invLen;
+		vz *= invLen;
 
-		reflected[1] = normal[1] * 2 * d - viewer[1];
-		reflected[2] = normal[2] * 2 * d - viewer[2];
+		d2 = (normal[0] * vx + normal[1] * vy + normal[2] * vz) * 2.0f;
 
-		st[0] = 0.5 - reflected[1] * 0.5;
-		st[1] = 0.5 + reflected[2] * 0.5;
+		ry = normal[1] * d2 - vy;
+		rz = normal[2] * d2 - vz;
+
+		st[0] = 0.5f - ry * 0.5f;
+		st[1] = 0.5f + rz * 0.5f;
 	}
 }
 
@@ -972,24 +980,31 @@ void RB_CalcEnvironmentTexCoordsFP(float *st, int screenMap) {
 void RB_CalcEnvironmentTexCoords(float *st) {
 	int i;
 	const float *v, *normal;
-	vec3_t viewer, reflected;
-	float d;
+	const float ox = backEnd.or.viewOrigin[0];
+	const float oy = backEnd.or.viewOrigin[1];
+	const float oz = backEnd.or.viewOrigin[2];
 
 	v = tess.xyz[0];
 	normal = tess.normal[0];
 
 	for (i = 0; i < tess.numVertexes; i++, v += 4, normal += 4, st += 2) {
-		VectorSubtract(backEnd.or.viewOrigin, v, viewer);
-		VectorNormalizeFast(viewer);
+		float vx = ox - v[0];
+		float vy = oy - v[1];
+		float vz = oz - v[2];
+		const float invLen = Q_rsqrt(vx * vx + vy * vy + vz * vz + 1e-12f);
+		float d2, ry, rz;
 
-		d = DotProduct(normal, viewer);
+		vx *= invLen;
+		vy *= invLen;
+		vz *= invLen;
 
-		// reflected[0] = normal[0]*2*d - viewer[0];
-		reflected[1] = normal[1] * 2 * d - viewer[1];
-		reflected[2] = normal[2] * 2 * d - viewer[2];
+		d2 = (normal[0] * vx + normal[1] * vy + normal[2] * vz) * 2.0f;
 
-		st[0] = 0.5 + reflected[1] * 0.5;
-		st[1] = 0.5 - reflected[2] * 0.5;
+		ry = normal[1] * d2 - vy;
+		rz = normal[2] * d2 - vz;
+
+		st[0] = 0.5f + ry * 0.5f;
+		st[1] = 0.5f - rz * 0.5f;
 	}
 }
 
@@ -1216,17 +1231,20 @@ Computes smoothed object-space tangent vectors with bitangent handedness in .w
 for the current tessellator geometry.
 ==================
 */
+typedef struct {
+	vec3_t s;
+	vec3_t t;
+} tangentAccum_t;
+
 void R_CalcTessTangents(void) {
-	static vec3_t sdir[SHADER_MAX_VERTEXES];
-	static vec3_t tdir[SHADER_MAX_VERTEXES];
+	static tangentAccum_t accum[SHADER_MAX_VERTEXES];
 	int i;
 
 	if (tess.numVertexes <= 0) {
 		return;
 	}
 
-	Com_Memset(sdir, 0, tess.numVertexes * sizeof(sdir[0]));
-	Com_Memset(tdir, 0, tess.numVertexes * sizeof(tdir[0]));
+	Com_Memset(accum, 0, tess.numVertexes * sizeof(accum[0]));
 
 	for (i = 0; i + 2 < tess.numIndexes; i += 3) {
 		const int i0 = tess.indexes[i + 0];
@@ -1254,43 +1272,80 @@ void R_CalcTessTangents(void) {
 		const float area = s1 * t2 - s2 * t1;
 		if (fabsf(area) > 1e-8f) {
 			const float r = 1.0f / area;
-			vec3_t sd, td;
+			const float sx = (t2 * x1 - t1 * x2) * r;
+			const float sy = (t2 * y1 - t1 * y2) * r;
+			const float sz = (t2 * z1 - t1 * z2) * r;
+			const float tx = (s1 * x2 - s2 * x1) * r;
+			const float ty = (s1 * y2 - s2 * y1) * r;
+			const float tz = (s1 * z2 - s2 * z1) * r;
 
-			VectorSet(sd, (t2 * x1 - t1 * x2) * r, (t2 * y1 - t1 * y2) * r, (t2 * z1 - t1 * z2) * r);
-			VectorSet(td, (s1 * x2 - s2 * x1) * r, (s1 * y2 - s2 * y1) * r, (s1 * z2 - s2 * z1) * r);
+			accum[i0].s[0] += sx;
+			accum[i0].s[1] += sy;
+			accum[i0].s[2] += sz;
+			accum[i0].t[0] += tx;
+			accum[i0].t[1] += ty;
+			accum[i0].t[2] += tz;
 
-			VectorAdd(sdir[i0], sd, sdir[i0]);
-			VectorAdd(sdir[i1], sd, sdir[i1]);
-			VectorAdd(sdir[i2], sd, sdir[i2]);
+			accum[i1].s[0] += sx;
+			accum[i1].s[1] += sy;
+			accum[i1].s[2] += sz;
+			accum[i1].t[0] += tx;
+			accum[i1].t[1] += ty;
+			accum[i1].t[2] += tz;
 
-			VectorAdd(tdir[i0], td, tdir[i0]);
-			VectorAdd(tdir[i1], td, tdir[i1]);
-			VectorAdd(tdir[i2], td, tdir[i2]);
+			accum[i2].s[0] += sx;
+			accum[i2].s[1] += sy;
+			accum[i2].s[2] += sz;
+			accum[i2].t[0] += tx;
+			accum[i2].t[1] += ty;
+			accum[i2].t[2] += tz;
 		}
 	}
 
 	for (i = 0; i < tess.numVertexes; i++) {
 		const float *n = tess.normal[i];
-		vec3_t t, nxt;
-		float ndott;
+		const tangentAccum_t *a = &accum[i];
+		const float ndott = n[0] * a->s[0] + n[1] * a->s[1] + n[2] * a->s[2];
+		float tx = a->s[0] - n[0] * ndott;
+		float ty = a->s[1] - n[1] * ndott;
+		float tz = a->s[2] - n[2] * ndott;
+		float lenSq = tx * tx + ty * ty + tz * tz;
 
-		ndott = DotProduct(n, sdir[i]);
-		VectorMA(sdir[i], -ndott, n, t);
-		if (VectorNormalize(t) == 0.0f) {
+		if (lenSq > 1e-12f) {
+			const float inv = 1.0f / sqrtf(lenSq);
+			tx *= inv;
+			ty *= inv;
+			tz *= inv;
+		} else {
 			if (fabsf(n[0]) < 0.9f) {
-				VectorSet(t, 1.0f, 0.0f, 0.0f);
+				tx = 1.0f - n[0] * n[0];
+				ty = -n[0] * n[1];
+				tz = -n[0] * n[2];
 			} else {
-				VectorSet(t, 0.0f, 1.0f, 0.0f);
+				tx = -n[1] * n[0];
+				ty = 1.0f - n[1] * n[1];
+				tz = -n[1] * n[2];
 			}
-			ndott = DotProduct(n, t);
-			VectorMA(t, -ndott, n, t);
-			VectorNormalize(t);
+			lenSq = tx * tx + ty * ty + tz * tz;
+			if (lenSq > 1e-12f) {
+				const float inv = 1.0f / sqrtf(lenSq);
+				tx *= inv;
+				ty *= inv;
+				tz *= inv;
+			}
 		}
-		CrossProduct(n, t, nxt);
-		tess.tangent[i][0] = t[0];
-		tess.tangent[i][1] = t[1];
-		tess.tangent[i][2] = t[2];
-		tess.tangent[i][3] = (DotProduct(nxt, tdir[i]) < 0.0f) ? -1.0f : 1.0f;
+
+		{
+			const float nxtx = n[1] * tz - n[2] * ty;
+			const float nxty = n[2] * tx - n[0] * tz;
+			const float nxtz = n[0] * ty - n[1] * tx;
+			const float dotT = nxtx * a->t[0] + nxty * a->t[1] + nxtz * a->t[2];
+
+			tess.tangent[i][0] = tx;
+			tess.tangent[i][1] = ty;
+			tess.tangent[i][2] = tz;
+			tess.tangent[i][3] = (dotT < 0.0f) ? -1.0f : 1.0f;
+		}
 	}
 }
 

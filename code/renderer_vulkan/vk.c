@@ -9068,7 +9068,12 @@ void vk_bind_geometry(uint32_t flags) {
 		}
 
 		if (flags & TESS_TAN) {
-			vk_bind_attr(8, sizeof(tess.tangent[0]), tess.tangent);
+			if (tess.shader->needsTangent) {
+				vk_bind_attr(8, sizeof(tess.tangent[0]), tess.tangent);
+			} else {
+				vk.cmd->buf_offset[8] = vk.cmd->buf_offset[5];
+				vk_bind_index_attr(8);
+			}
 			if (!(flags & TESS_LDIR)) {
 				vk.cmd->buf_offset[9] = vk.cmd->buf_offset[5];
 				vk_bind_index_attr(9);
@@ -9106,7 +9111,12 @@ void vk_bind_lighting_tangent(int stage, int bundle) {
 		vk_bind_attr(0, sizeof(tess.xyz[0]), &tess.xyz[0]);
 		vk_bind_attr(1, sizeof(vec2_t), tess.svars.texcoordPtr[bundle]);
 		vk_bind_attr(2, sizeof(tess.normal[0]), tess.normal);
-		vk_bind_attr(3, sizeof(tess.tangent[0]), tess.tangent);
+		if (tess.shader->needsTangent) {
+			vk_bind_attr(3, sizeof(tess.tangent[0]), tess.tangent);
+		} else {
+			vk.cmd->buf_offset[3] = vk.cmd->buf_offset[2];
+			vk_bind_index_attr(3);
+		}
 
 		qvkCmdBindVertexBuffers(vk.cmd->command_buffer, bind_base, bind_count, shade_bufs + bind_base,
 								vk.cmd->buf_offset + bind_base);

@@ -3435,7 +3435,7 @@ static int CollapseStagesToLightall(int numStages) {
 	}
 
 	shader.needsNormal = qtrue;
-	shader.needsTangent = qtrue;
+	shader.needsTangent = (lightallFlags & (LIGHTALL_NORMALMAP | LIGHTALL_PARALLAXMAP)) ? qtrue : qfalse;
 	if ((lightallFlags & LIGHTALL_LIGHT_VERTEX) && !(lightallFlags & LIGHTALL_DELUXEMAP)) {
 		shader.needsLightDir = qtrue;
 	}
