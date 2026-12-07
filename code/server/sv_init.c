@@ -375,8 +375,8 @@ SV_ClearServer
 static void SV_ClearServer(void) {
 	int i;
 
-	if (sv.externalEntityString) {
-		Z_Free(sv.externalEntityString);
+	if (sv.entityString) {
+		Z_Free(sv.entityString);
 	}
 
 	for (i = 0; i < MAX_CONFIGSTRINGS; i++) {
@@ -388,14 +388,17 @@ static void SV_ClearServer(void) {
 }
 
 char *SV_EntityString(void) {
-	return sv.externalEntityString ? sv.externalEntityString : CM_EntityString();
+	return sv.entityString ? sv.entityString : CM_EntityString();
 }
 
 static void SV_LoadExternalEntities(const char *mapname) {
 	char path[MAX_QPATH];
 	fileHandle_t file;
 	long length;
+	const char *bspEntities;
+	size_t bspLength;
 	char *data;
+	char *externalEntities;
 	int bytesRead;
 
 	if (!g_externalEntities->integer) {
@@ -413,18 +416,23 @@ static void SV_LoadExternalEntities(const char *mapname) {
 		return;
 	}
 
+	bspEntities = CM_EntityString();
+	bspLength = strlen(bspEntities);
 	// COM_Parse can step past the terminator while reading an unclosed quote.
-	data = Z_Malloc(length + 2);
-	bytesRead = FS_Read(data, length, file);
+	data = Z_Malloc(bspLength + 1 + length + 2);
+	externalEntities = data + bspLength + 1;
+	bytesRead = FS_Read(externalEntities, length, file);
 	FS_FCloseFile(file);
-	if (bytesRead != length || memchr(data, '\0', length)) {
+	if (bytesRead != length || memchr(externalEntities, '\0', length)) {
 		Z_Free(data);
 		Com_Printf(S_COLOR_YELLOW "Ignoring %s: could not read entity text.\n", path);
 		return;
 	}
 
-	sv.externalEntityString = data;
-	Com_Printf("Loaded external entities from %s.\n", path);
+	Com_Memcpy(data, bspEntities, bspLength);
+	data[bspLength] = '\n';
+	sv.entityString = data;
+	Com_Printf("Appended external entities from %s.\n", path);
 }
 
 /*
@@ -737,7 +745,7 @@ void SV_Init(void) {
 
 	// server vars
 	g_externalEntities = Cvar_Get("g_externalEntities", "0", CVAR_ARCHIVE);
-	Cvar_SetDescription(g_externalEntities, "Use maps/<mapname>.ent as the entity list on the next full map load.");
+	Cvar_SetDescription(g_externalEntities, "Append entities from maps/<mapname>.ent on the next full map load.");
 	sv_rconPassword = Cvar_Get("rconPassword", "", CVAR_TEMP);
 	sv_privatePassword = Cvar_Get("sv_privatePassword", "", CVAR_TEMP);
 	sv_fps = Cvar_Get("sv_fps", "20", CVAR_TEMP);
