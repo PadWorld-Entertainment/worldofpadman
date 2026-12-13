@@ -411,6 +411,7 @@ static void AimAssistCombo(uint32_t *trigger, uint32_t *release, uint32_t hold,
         Com_Printf("ENABLED AIM ASSIST\n");
     }
     WiiU_SetRumble(150);
+    WiiU_SetRumble(150);
 
     InjectKey(K_PAD0_LEFTSHOULDER, qfalse);
     InjectKey(K_PAD0_RIGHTSHOULDER, qfalse);
