@@ -1275,6 +1275,12 @@ GX2Texture *GX2BE_GetTexture(int texnum)
 	return s_textures[texnum].tex;
 }
 
+static uint32_t GX2BE_ClampedSwapInterval(void)
+{
+	int v = r_swapInterval ? r_swapInterval->integer : 1;
+	return (v >= 2) ? 2u : 1u;
+}
+
 void GLimp_Init(qboolean fixedFunction)
 {
 	(void)fixedFunction;
@@ -1302,10 +1308,13 @@ void GLimp_Init(qboolean fixedFunction)
 	if (s_inited) {
 		/* vid_restart: GX2/WHBGfx teardown+reinit hangs on this platform, so context stays alive for process lifetime.
 		 * r_swapInterval is CVAR_LATCH -- vid_restart is exactly when a changed value should take effect. */
-		GX2SetSwapInterval((uint32_t)r_swapInterval->integer);
-		GX2BE_SetVidSizeFromBuffer();
-		ri.Printf(PRINT_ALL, "GLimp_Init: GX2 context kept alive (vid_restart), swap interval = %d\n",
-		          r_swapInterval->integer);
+		{
+			uint32_t interval = GX2BE_ClampedSwapInterval();
+			GX2SetSwapInterval(interval);
+			GX2BE_SetVidSizeFromBuffer();
+			ri.Printf(PRINT_ALL, "GLimp_Init: GX2 context kept alive (vid_restart), swap interval = %u (%d Hz)\n",
+			          interval, interval == 2 ? 30 : 60);
+		}
 		ri.IN_Init(NULL);
 		return;
 	}
@@ -1321,10 +1330,12 @@ void GLimp_Init(qboolean fixedFunction)
 
 	/* 0 = tears, 1 = vblank locked. Untested on real hw -- no known homebrew title
 	 * runs interval 0 on this display controller. Archived cvar, so it's fixable without a rebuild. */
-	GX2SetSwapInterval((uint32_t)r_swapInterval->integer);
-	ri.Printf(PRINT_ALL, "GLimp_Init: swap interval = %d (%s)\n",
-	          r_swapInterval->integer,
-	          r_swapInterval->integer ? "vsync locked" : "vsync OFF -- tearing expected");
+	{
+		uint32_t interval = GX2BE_ClampedSwapInterval();
+		GX2SetSwapInterval(interval);
+		ri.Printf(PRINT_ALL, "GLimp_Init: swap interval = %u (%d Hz vsync locked)\n",
+		          interval, interval == 2 ? 30 : 60);
+	}
 
 	GX2BE_SetVidSizeFromBuffer();
 
