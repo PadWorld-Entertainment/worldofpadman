@@ -140,6 +140,7 @@ static qboolean   s_ringWarned;
 
 static float    s_mvp[16];
 static qboolean s_mvpDirty = qtrue;
+static uint32_t s_mvpGen = 1;
 static const uint32_t *s_curVsRow;   /* row holding current mvp, NULL = stale */
 static const uint32_t *s_curPsRow;   /* row holding current mode, NULL = stale */
 static float    s_lastMode[4] = { -1, -1, -1, -1 };
@@ -235,6 +236,7 @@ static void GX2BE_MatOrtho(float *m, float l, float r, float b, float t,
 static void GX2BE_MarkMvpDirty(void)
 {
 	s_mvpDirty = qtrue;
+	s_mvpGen++;
 	s_curVsRow = NULL;
 }
 
@@ -254,7 +256,7 @@ static void GX2BE_UpdateGammaBlock(void)
 	              s_gammaBlock, sizeof(s_gammaBlock));
 }
 
-typedef struct { qboolean active; uint32_t v0, vc, i0, ic; unsigned long bits; int cull, poly, t0, t1; qboolean mir; float mvp[16], mode[4]; } gx2batch_t;
+typedef struct { qboolean active; uint32_t v0, vc, i0, ic; unsigned long bits; int cull, poly, t0, t1; qboolean mir; uint32_t mvpGen; float mode[4]; } gx2batch_t;
 static gx2batch_t s_bat;
 static void GX2BE_FlushBatch(void) {
 	if (!s_bat.active || !s_bat.ic) { s_bat.active = qfalse; return; }
@@ -800,7 +802,7 @@ void GX2BE_DrawTess(int numIndexes, const unsigned int *indexes)
 	int k0 = gx2beState.boundtex[0], k1 = gx2beState.tex2DEnabled[1] ? gx2beState.boundtex[1] : GX2BE_TEXKEY_FALLBACK;
 	float md[4] = { gx2beState.tex2DEnabled[0] ? 1.f : 0.f, gx2beState.tex2DEnabled[1] ? 1.f : 0.f, (gx2beState.texenv[1] == GL_ADD) ? 1.f : 0.f, 0.f };
 	switch (gx2beState.stateBits & GLS_ATEST_BITS) { case GLS_ATEST_GT_0: md[3]=1.f; break; case GLS_ATEST_LT_80: md[3]=2.f; break; case GLS_ATEST_GE_80: md[3]=3.f; break; }
-	qboolean mrg = s_bat.active && s_bat.bits==gx2beState.stateBits && s_bat.cull==gx2beState.faceCulling && s_bat.poly==gx2beState.polyOffsetOn && s_bat.mir==backEnd.viewParms.isMirror && s_bat.t0==k0 && s_bat.t1==k1 && (s_ringVertPos+numVerts<=GX2BE_RING_VERTS) && (s_ringIndexPos+(uint32_t)numIndexes<=GX2BE_RING_INDEXES) && !memcmp(s_bat.mvp,s_mvp,sizeof(s_mvp)) && !memcmp(s_bat.mode,md,sizeof(md));
+	qboolean mrg = s_bat.active && s_bat.bits==gx2beState.stateBits && s_bat.cull==gx2beState.faceCulling && s_bat.poly==gx2beState.polyOffsetOn && s_bat.mir==backEnd.viewParms.isMirror && s_bat.t0==k0 && s_bat.t1==k1 && (s_ringVertPos+numVerts<=GX2BE_RING_VERTS) && (s_ringIndexPos+(uint32_t)numIndexes<=GX2BE_RING_INDEXES) && s_bat.mvpGen==s_mvpGen && !memcmp(s_bat.mode,md,sizeof(md));
 	uint32_t baseV = mrg ? s_bat.vc : 0;
 	if (!mrg) {
 		GX2BE_FlushBatch();
@@ -811,7 +813,7 @@ void GX2BE_DrawTess(int numIndexes, const unsigned int *indexes)
 		GX2BE_ApplyRenderState(); GX2BE_ApplyUniforms();
 		if (k0 != s_lastTexKey[0]) { GX2BE_BindTextureUnit(0, s_baseSamplerLoc); s_lastTexKey[0] = k0; }
 		if (k1 != s_lastTexKey[1]) { if (gx2beState.tex2DEnabled[1]) GX2BE_BindTextureUnit(1, s_lmSamplerLoc); else { GX2SetPixelTexture(s_whiteTex, s_lmSamplerLoc); GX2SetPixelSampler(&s_samplers[0][0], s_lmSamplerLoc); } s_lastTexKey[1] = k1; }
-		s_bat.active=qtrue; s_bat.v0=s_ringVertPos; s_bat.vc=0; s_bat.i0=s_ringIndexPos; s_bat.ic=0; s_bat.bits=gx2beState.stateBits; s_bat.cull=gx2beState.faceCulling; s_bat.poly=gx2beState.polyOffsetOn; s_bat.mir=backEnd.viewParms.isMirror; s_bat.t0=k0; s_bat.t1=k1; memcpy(s_bat.mvp,s_mvp,sizeof(s_mvp)); memcpy(s_bat.mode,md,sizeof(md));
+		s_bat.active=qtrue; s_bat.v0=s_ringVertPos; s_bat.vc=0; s_bat.i0=s_ringIndexPos; s_bat.ic=0; s_bat.bits=gx2beState.stateBits; s_bat.cull=gx2beState.faceCulling; s_bat.poly=gx2beState.polyOffsetOn; s_bat.mir=backEnd.viewParms.isMirror; s_bat.t0=k0; s_bat.t1=k1; s_bat.mvpGen=s_mvpGen; memcpy(s_bat.mode,md,sizeof(md));
 	} else { dst = &s_ringVerts[s_ringVertPos]; }
 	dstIdx = &s_ringIndexes[s_ringIndexPos];
 
@@ -826,26 +828,23 @@ void GX2BE_DrawTess(int numIndexes, const unsigned int *indexes)
 		size_t t1Stride = (size_t)gx2beState.texStride[1];
 		size_t cStride = (size_t)gx2beState.clrStride;
 
-		if (st0 && !st1 && clr) {
-			for (v = 0; v < numVerts; v++) {
-				const float *p = (const float *)(pos + v * pStride);
-				const float *t = (const float *)(st0 + v * t0Stride);
-				const byte *c = clr + v * cStride;
-				dst[v].x = p[0]; dst[v].y = p[1]; dst[v].z = p[2];
-				dst[v].s0 = t[0]; dst[v].t0 = t[1];
+		if (st0 && !st1 && clr && pStride == 16 && t0Stride == 8 && cStride == 4) {
+			const float *fp = (const float *)pos, *ft = (const float *)st0;
+			const uint32_t *fc = (const uint32_t *)clr;
+			for (v = 0; v < numVerts; v++, fp += 4, ft += 2, fc++) {
+				dst[v].x = fp[0]; dst[v].y = fp[1]; dst[v].z = fp[2];
+				dst[v].s0 = ft[0]; dst[v].t0 = ft[1];
 				dst[v].s1 = 0.0f; dst[v].t1 = 0.0f;
-				*(uint32_t *)dst[v].rgba = *(const uint32_t *)c;
+				*(uint32_t *)dst[v].rgba = *fc;
 			}
-		} else if (st0 && st1 && clr) {
-			for (v = 0; v < numVerts; v++) {
-				const float *p = (const float *)(pos + v * pStride);
-				const float *t0 = (const float *)(st0 + v * t0Stride);
-				const float *t1 = (const float *)(st1 + v * t1Stride);
-				const byte *c = clr + v * cStride;
-				dst[v].x = p[0]; dst[v].y = p[1]; dst[v].z = p[2];
-				dst[v].s0 = t0[0]; dst[v].t0 = t0[1];
-				dst[v].s1 = t1[0]; dst[v].t1 = t1[1];
-				*(uint32_t *)dst[v].rgba = *(const uint32_t *)c;
+		} else if (st0 && st1 && clr && pStride == 16 && t0Stride == 8 && t1Stride == 8 && cStride == 4) {
+			const float *fp = (const float *)pos, *ft0 = (const float *)st0, *ft1 = (const float *)st1;
+			const uint32_t *fc = (const uint32_t *)clr;
+			for (v = 0; v < numVerts; v++, fp += 4, ft0 += 2, ft1 += 2, fc++) {
+				dst[v].x = fp[0]; dst[v].y = fp[1]; dst[v].z = fp[2];
+				dst[v].s0 = ft0[0]; dst[v].t0 = ft0[1];
+				dst[v].s1 = ft1[0]; dst[v].t1 = ft1[1];
+				*(uint32_t *)dst[v].rgba = *fc;
 			}
 		} else {
 			for (v = 0; v < numVerts; v++) {
