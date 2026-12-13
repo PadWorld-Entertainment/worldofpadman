@@ -73,3 +73,15 @@ void WiiU_WorkersRun(wiiu_job_fn fn, void *userData)
 	for (i = 0; i < WIIU_NUM_WORKERS; i++) OSWaitSemaphore(&s_doneSem);
 	s_jobFn = NULL;
 }
+
+void WiiU_WorkersRunAll(wiiu_job_fn fn, void *userData)
+{
+	int i;
+	if (!fn) return;
+	if (!s_inited) { fn(0, 1, userData); return; }
+	s_jobFn = fn; s_jobData = userData;
+	for (i = 0; i < WIIU_NUM_WORKERS; i++) OSSignalSemaphore(&s_startSem[i]);
+	fn(WIIU_NUM_WORKERS, WIIU_NUM_WORKERS + 1, userData);
+	for (i = 0; i < WIIU_NUM_WORKERS; i++) OSWaitSemaphore(&s_doneSem);
+	s_jobFn = NULL;
+}

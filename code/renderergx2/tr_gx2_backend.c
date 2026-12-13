@@ -29,6 +29,8 @@
 #include <gx2/state.h>
 #include <coreinit/memdefaultheap.h>
 #include <coreinit/thread.h>
+#include <coreinit/cache.h>
+#include "../wiiu/wiiu_workers.h"
 #include <proc_ui/procui.h>
 #include <avm/tv.h>
 
@@ -782,6 +784,68 @@ static void GX2BE_EmitDraw(const gx2vert_t *stagedVerts, uint32_t numVerts,
 	}
 }
 
+typedef struct {
+	gx2vert_t *dst;
+	const byte *pos, *clr, *st0, *st1;
+	size_t pStride, t0Stride, t1Stride, cStride;
+	uint32_t numVerts;
+} gx2be_vcopy_job_t;
+
+static void GX2BE_CopyVertsRange(gx2vert_t *dst, const byte *pos, const byte *clr, const byte *st0, const byte *st1, size_t pStride, size_t t0Stride, size_t t1Stride, size_t cStride, uint32_t v0, uint32_t v1)
+{
+	uint32_t v;
+	if (v0 >= v1) return;
+	if (st0 && !st1 && clr && pStride == 16 && cStride == 4 && (t0Stride == 8 || t0Stride == 16)) {
+		const float *fp = (const float *)(pos + v0 * 16), *ft = (const float *)(st0 + v0 * t0Stride);
+		const uint32_t *fc = (const uint32_t *)(clr + v0 * 4);
+		size_t t0Step = t0Stride >> 2;
+		for (v = v0; v < v1; v++, fp += 4, ft += t0Step, fc++) {
+			memcpy(&dst[v].x, fp, 12);
+			memcpy(&dst[v].s0, ft, 8);
+			memset(&dst[v].s1, 0, 8);
+			*(uint32_t *)dst[v].rgba = *fc;
+		}
+	} else if (st0 && st1 && clr && pStride == 16 && cStride == 4 && (t0Stride == 8 || t0Stride == 16) && (t1Stride == 8 || t1Stride == 16)) {
+		const float *fp = (const float *)(pos + v0 * 16), *ft0 = (const float *)(st0 + v0 * t0Stride), *ft1 = (const float *)(st1 + v0 * t1Stride);
+		const uint32_t *fc = (const uint32_t *)(clr + v0 * 4);
+		size_t t0Step = t0Stride >> 2, t1Step = t1Stride >> 2;
+		for (v = v0; v < v1; v++, fp += 4, ft0 += t0Step, ft1 += t1Step, fc++) {
+			memcpy(&dst[v].x, fp, 12);
+			memcpy(&dst[v].s0, ft0, 8);
+			memcpy(&dst[v].s1, ft1, 8);
+			*(uint32_t *)dst[v].rgba = *fc;
+		}
+	} else {
+		for (v = v0; v < v1; v++) {
+			const float *p = (const float *)(pos + v * pStride);
+			dst[v].x = p[0]; dst[v].y = p[1]; dst[v].z = p[2];
+			if (st0) { const float *t = (const float *)(st0 + v * t0Stride); dst[v].s0 = t[0]; dst[v].t0 = t[1]; }
+			else { dst[v].s0 = dst[v].t0 = 0.0f; }
+			if (st1) { const float *t = (const float *)(st1 + v * t1Stride); dst[v].s1 = t[0]; dst[v].t1 = t[1]; }
+			else { dst[v].s1 = dst[v].t1 = 0.0f; }
+			if (clr) { *(uint32_t *)dst[v].rgba = *(const uint32_t *)(clr + v * cStride); }
+			else { *(uint32_t *)dst[v].rgba = 0xFFFFFFFFu; }
+		}
+	}
+}
+
+static void GX2BE_CopyVertsJob(int workerIndex, int workerCount, void *userData)
+{
+	const gx2be_vcopy_job_t *j = (const gx2be_vcopy_job_t *)userData;
+	uint32_t n = j->numVerts;
+	uint32_t v0 = (uint32_t)(((uint64_t)n * (uint32_t)workerIndex) / (uint32_t)workerCount);
+	uint32_t v1 = (uint32_t)(((uint64_t)n * (uint32_t)(workerIndex + 1)) / (uint32_t)workerCount);
+	GX2BE_CopyVertsRange(j->dst, j->pos, j->clr, j->st0, j->st1, j->pStride, j->t0Stride, j->t1Stride, j->cStride, v0, v1);
+	if (v1 > v0) {
+		uintptr_t a = (uintptr_t)&j->dst[v0] & ~(uintptr_t)31u;
+		uintptr_t b = ((uintptr_t)&j->dst[v1] + 31u) & ~(uintptr_t)31u;
+		DCStoreRange((void *)a, (uint32_t)(b - a));
+	}
+}
+
+static uint32_t s_profFrames;
+static OSTime s_profLastLog;
+
 void GX2BE_DrawTess(int numIndexes, const unsigned int *indexes)
 {
 	uint32_t numVerts;
@@ -827,51 +891,8 @@ void GX2BE_DrawTess(int numIndexes, const unsigned int *indexes)
 		size_t t0Stride = (size_t)gx2beState.texStride[0];
 		size_t t1Stride = (size_t)gx2beState.texStride[1];
 		size_t cStride = (size_t)gx2beState.clrStride;
-
-		if (st0 && !st1 && clr && pStride == 16 && cStride == 4 && (t0Stride == 8 || t0Stride == 16)) {
-			const float *fp = (const float *)pos, *ft = (const float *)st0;
-			const uint32_t *fc = (const uint32_t *)clr;
-			size_t t0Step = t0Stride >> 2;
-			for (v = 0; v < numVerts; v++, fp += 4, ft += t0Step, fc++) {
-				dst[v].x = fp[0]; dst[v].y = fp[1]; dst[v].z = fp[2];
-				dst[v].s0 = ft[0]; dst[v].t0 = ft[1];
-				dst[v].s1 = 0.0f; dst[v].t1 = 0.0f;
-				*(uint32_t *)dst[v].rgba = *fc;
-			}
-		} else if (st0 && st1 && clr && pStride == 16 && cStride == 4 && (t0Stride == 8 || t0Stride == 16) && (t1Stride == 8 || t1Stride == 16)) {
-			const float *fp = (const float *)pos, *ft0 = (const float *)st0, *ft1 = (const float *)st1;
-			const uint32_t *fc = (const uint32_t *)clr;
-			size_t t0Step = t0Stride >> 2, t1Step = t1Stride >> 2;
-			for (v = 0; v < numVerts; v++, fp += 4, ft0 += t0Step, ft1 += t1Step, fc++) {
-				dst[v].x = fp[0]; dst[v].y = fp[1]; dst[v].z = fp[2];
-				dst[v].s0 = ft0[0]; dst[v].t0 = ft0[1];
-				dst[v].s1 = ft1[0]; dst[v].t1 = ft1[1];
-				*(uint32_t *)dst[v].rgba = *fc;
-			}
-		} else {
-			for (v = 0; v < numVerts; v++) {
-				const float *p = (const float *)(pos + v * pStride);
-				dst[v].x = p[0]; dst[v].y = p[1]; dst[v].z = p[2];
-				if (st0) {
-					const float *t = (const float *)(st0 + v * t0Stride);
-					dst[v].s0 = t[0]; dst[v].t0 = t[1];
-				} else {
-					dst[v].s0 = dst[v].t0 = 0.0f;
-				}
-				if (st1) {
-					const float *t = (const float *)(st1 + v * t1Stride);
-					dst[v].s1 = t[0]; dst[v].t1 = t[1];
-				} else {
-					dst[v].s1 = dst[v].t1 = 0.0f;
-				}
-				if (clr) {
-					const byte *c = clr + v * cStride;
-					*(uint32_t *)dst[v].rgba = *(const uint32_t *)c;
-				} else {
-					*(uint32_t *)dst[v].rgba = 0xFFFFFFFFu;
-				}
-			}
-		}
+		(void)v;
+		GX2BE_CopyVertsRange(dst, pos, clr, st0, st1, pStride, t0Stride, t1Stride, cStride, 0, numVerts);
 	}
 
 	if (!baseV) memcpy(dstIdx, indexes, (size_t)numIndexes * sizeof(uint32_t));
@@ -1475,6 +1496,17 @@ static void GX2BE_DrawDrcMap(const gx2drcmapframe_t *f)
 static void GX2BE_SubmitFrame(void)
 {
 	GX2SwapScanBuffers();
+	s_profFrames++;
+	{
+		OSTime now = OSGetTick();
+		if (!s_profLastLog) s_profLastLog = now;
+		else if (OSTicksToMilliseconds(now - s_profLastLog) >= 3000) {
+			uint32_t f = s_profFrames ? s_profFrames : 1;
+			uint32_t ms = (uint32_t)OSTicksToMilliseconds(now - s_profLastLog);
+			WHBLogPrintf("[FPS] %.1f fps (%.2f ms)", (float)f * 1000.0f / (float)ms, (float)ms / (float)f);
+			s_profFrames = 0; s_profLastLog = now;
+		}
+	}
 	GX2Flush();
 	s_gpuFrameTs = GX2GetLastSubmittedTimeStamp();
 	s_gpuPending = qtrue;

@@ -21,6 +21,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 // tr_surf.c
 #include "tr_local.h"
+#ifdef __WIIU__
+#include "../wiiu/wiiu_workers.h"
+#endif
 
 #if idppc_altivec && defined(__VSX__)
 #include <altivec.h>
@@ -654,95 +657,111 @@ void VectorArrayNormalize(vec4_t *normals, unsigned int count) {
 /*
 ** LerpMeshVertexes
 */
-static void LerpMeshVertexes_scalar(md3Surface_t *surf, float backlerp) {
-	short *oldXyz, *newXyz, *oldNormals, *newNormals;
+typedef struct {
+	const short *oldXyz, *newXyz;
 	float *outXyz, *outNormal;
-	float oldXyzScale, newXyzScale;
-	float oldNormalScale, newNormalScale;
+	float oldXyzScale, newXyzScale, oldNormalScale, newNormalScale;
+	int numVerts;
+	qboolean backlerpZero, needsNormal;
+} wiiu_lerpmesh_job_t;
+
+static void LerpMeshRange(const wiiu_lerpmesh_job_t *j, int v0, int v1) {
 	int vertNum;
 	unsigned lat, lng;
-	int numVerts;
-
-	outXyz = tess.xyz[tess.numVertexes];
-	outNormal = tess.normal[tess.numVertexes];
-
-	newXyz = (short *)((byte *)surf + surf->ofsXyzNormals) + (backEnd.currentEntity->e.frame * surf->numVerts * 4);
-	newNormals = newXyz + 3;
-
-	newXyzScale = MD3_XYZ_SCALE * (1.0 - backlerp);
-	newNormalScale = 1.0 - backlerp;
-
-	numVerts = surf->numVerts;
-
-	if (backlerp == 0) {
-		//
-		// just copy the vertexes
-		//
-		for (vertNum = 0; vertNum < numVerts; vertNum++, newXyz += 4, newNormals += 4, outXyz += 4, outNormal += 4) {
-
+	const short *newXyz = j->newXyz + v0 * 4;
+	const short *newNormals = newXyz + 3;
+	float *outXyz = j->outXyz + v0 * 4;
+	float *outNormal = j->outNormal + v0 * 4;
+	float newXyzScale = j->newXyzScale;
+	if (j->backlerpZero) {
+		if (!j->needsNormal) {
+			for (vertNum = v0; vertNum < v1; vertNum++, newXyz += 4, outXyz += 4) {
+				outXyz[0] = newXyz[0] * newXyzScale;
+				outXyz[1] = newXyz[1] * newXyzScale;
+				outXyz[2] = newXyz[2] * newXyzScale;
+			}
+			return;
+		}
+		for (vertNum = v0; vertNum < v1; vertNum++, newXyz += 4, newNormals += 4, outXyz += 4, outNormal += 4) {
 			outXyz[0] = newXyz[0] * newXyzScale;
 			outXyz[1] = newXyz[1] * newXyzScale;
 			outXyz[2] = newXyz[2] * newXyzScale;
-
 			lat = (newNormals[0] >> 8) & 0xff;
 			lng = (newNormals[0] & 0xff);
 			lat *= (FUNCTABLE_SIZE / 256);
 			lng *= (FUNCTABLE_SIZE / 256);
-
-			// decode X as cos( lat ) * sin( long )
-			// decode Y as sin( lat ) * sin( long )
-			// decode Z as cos( long )
-
 			outNormal[0] = tr.sinTable[(lat + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK] * tr.sinTable[lng];
 			outNormal[1] = tr.sinTable[lat] * tr.sinTable[lng];
 			outNormal[2] = tr.sinTable[(lng + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK];
 		}
 	} else {
-		//
-		// interpolate and copy the vertex and normal
-		//
-		oldXyz =
-			(short *)((byte *)surf + surf->ofsXyzNormals) + (backEnd.currentEntity->e.oldframe * surf->numVerts * 4);
-		oldNormals = oldXyz + 3;
-
-		oldXyzScale = MD3_XYZ_SCALE * backlerp;
-		oldNormalScale = backlerp;
-
-		for (vertNum = 0; vertNum < numVerts;
-			 vertNum++, oldXyz += 4, newXyz += 4, oldNormals += 4, newNormals += 4, outXyz += 4, outNormal += 4) {
+		const short *oldXyz = j->oldXyz + v0 * 4;
+		const short *oldNormals = oldXyz + 3;
+		float oldXyzScale = j->oldXyzScale;
+		float oldNormalScale = j->oldNormalScale, newNormalScale = j->newNormalScale;
+		if (!j->needsNormal) {
+			for (vertNum = v0; vertNum < v1; vertNum++, oldXyz += 4, newXyz += 4, outXyz += 4) {
+				outXyz[0] = oldXyz[0] * oldXyzScale + newXyz[0] * newXyzScale;
+				outXyz[1] = oldXyz[1] * oldXyzScale + newXyz[1] * newXyzScale;
+				outXyz[2] = oldXyz[2] * oldXyzScale + newXyz[2] * newXyzScale;
+			}
+			return;
+		}
+		for (vertNum = v0; vertNum < v1; vertNum++, oldXyz += 4, newXyz += 4, oldNormals += 4, newNormals += 4, outXyz += 4, outNormal += 4) {
 			vec3_t uncompressedOldNormal, uncompressedNewNormal;
-
-			// interpolate the xyz
 			outXyz[0] = oldXyz[0] * oldXyzScale + newXyz[0] * newXyzScale;
 			outXyz[1] = oldXyz[1] * oldXyzScale + newXyz[1] * newXyzScale;
 			outXyz[2] = oldXyz[2] * oldXyzScale + newXyz[2] * newXyzScale;
-
-			// FIXME: interpolate lat/long instead?
 			lat = (newNormals[0] >> 8) & 0xff;
 			lng = (newNormals[0] & 0xff);
-			lat *= 4;
-			lng *= 4;
+			lat *= 4; lng *= 4;
 			uncompressedNewNormal[0] = tr.sinTable[(lat + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK] * tr.sinTable[lng];
 			uncompressedNewNormal[1] = tr.sinTable[lat] * tr.sinTable[lng];
 			uncompressedNewNormal[2] = tr.sinTable[(lng + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK];
-
 			lat = (oldNormals[0] >> 8) & 0xff;
 			lng = (oldNormals[0] & 0xff);
-			lat *= 4;
-			lng *= 4;
-
+			lat *= 4; lng *= 4;
 			uncompressedOldNormal[0] = tr.sinTable[(lat + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK] * tr.sinTable[lng];
 			uncompressedOldNormal[1] = tr.sinTable[lat] * tr.sinTable[lng];
 			uncompressedOldNormal[2] = tr.sinTable[(lng + (FUNCTABLE_SIZE / 4)) & FUNCTABLE_MASK];
-
 			outNormal[0] = uncompressedOldNormal[0] * oldNormalScale + uncompressedNewNormal[0] * newNormalScale;
 			outNormal[1] = uncompressedOldNormal[1] * oldNormalScale + uncompressedNewNormal[1] * newNormalScale;
 			outNormal[2] = uncompressedOldNormal[2] * oldNormalScale + uncompressedNewNormal[2] * newNormalScale;
-
-			//			VectorNormalize (outNormal);
 		}
-		VectorArrayNormalize((vec4_t *)tess.normal[tess.numVertexes], numVerts);
+		VectorArrayNormalize((vec4_t *)(j->outNormal + v0 * 4), v1 - v0);
 	}
+}
+
+#ifdef __WIIU__
+static void LerpMeshJob(int workerIndex, int workerCount, void *userData) {
+	const wiiu_lerpmesh_job_t *j = (const wiiu_lerpmesh_job_t *)userData;
+	int n = j->numVerts;
+	int v0 = (n * workerIndex) / workerCount;
+	int v1 = (n * (workerIndex + 1)) / workerCount;
+	LerpMeshRange(j, v0, v1);
+}
+#endif
+
+static void LerpMeshVertexes_scalar(md3Surface_t *surf, float backlerp) {
+	wiiu_lerpmesh_job_t j;
+	j.numVerts = surf->numVerts;
+	j.outXyz = tess.xyz[tess.numVertexes];
+	j.outNormal = tess.normal[tess.numVertexes];
+	j.newXyz = (short *)((byte *)surf + surf->ofsXyzNormals) + (backEnd.currentEntity->e.frame * surf->numVerts * 4);
+	j.oldXyz = (backlerp == 0) ? j.newXyz : (short *)((byte *)surf + surf->ofsXyzNormals) + (backEnd.currentEntity->e.oldframe * surf->numVerts * 4);
+	j.newXyzScale = MD3_XYZ_SCALE * (1.0 - backlerp);
+	j.oldXyzScale = MD3_XYZ_SCALE * backlerp;
+	j.newNormalScale = 1.0 - backlerp;
+	j.oldNormalScale = backlerp;
+	j.backlerpZero = (backlerp == 0);
+	j.needsNormal = tess.shader->needsNormal;
+#ifdef __WIIU__
+	if (j.needsNormal && j.numVerts >= 256) {
+		WiiU_WorkersRunAll(LerpMeshJob, &j);
+		return;
+	}
+#endif
+	LerpMeshRange(&j, 0, j.numVerts);
 }
 
 static void LerpMeshVertexes(md3Surface_t *surf, float backlerp) {
