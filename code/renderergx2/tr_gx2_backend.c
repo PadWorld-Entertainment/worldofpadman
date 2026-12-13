@@ -354,6 +354,7 @@ static void GX2BE_ApplyRenderState(void)
 	GX2CompareFunction depthFunc =
 		(bits & GLS_DEPTHFUNC_EQUAL) ? GX2_COMPARE_FUNC_EQUAL : GX2_COMPARE_FUNC_LEQUAL;
 	GX2BlendMode src, dst;
+	uint8_t blendMask;
 	BOOL cullFront = FALSE, cullBack = FALSE;
 	qboolean isMirror = backEnd.viewParms.isMirror;
 
@@ -366,12 +367,14 @@ static void GX2BE_ApplyRenderState(void)
 	if (bits & (GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS)) {
 		src = GX2BE_SrcBlend(bits);
 		dst = GX2BE_DstBlend(bits);
+		blendMask = 0x01;
 	} else {
 		src = GX2_BLEND_MODE_ONE;   /* opaque */
 		dst = GX2_BLEND_MODE_ZERO;
+		blendMask = 0x00;           /* disable RT0 blending on opaque draws */
 	}
 
-	GX2SetColorControl(GX2_LOGIC_OP_COPY, 0x01, FALSE, TRUE);
+	GX2SetColorControl(GX2_LOGIC_OP_COPY, blendMask, FALSE, TRUE);
 	GX2SetBlendControl(GX2_RENDER_TARGET_0, src, dst, GX2_BLEND_COMBINE_MODE_ADD,
 	                   TRUE, src, dst, GX2_BLEND_COMBINE_MODE_ADD);
 	GX2SetDepthOnlyControl(depthTest, depthWrite, depthFunc);
