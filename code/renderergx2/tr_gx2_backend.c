@@ -828,19 +828,21 @@ void GX2BE_DrawTess(int numIndexes, const unsigned int *indexes)
 		size_t t1Stride = (size_t)gx2beState.texStride[1];
 		size_t cStride = (size_t)gx2beState.clrStride;
 
-		if (st0 && !st1 && clr && pStride == 16 && t0Stride == 8 && cStride == 4) {
+		if (st0 && !st1 && clr && pStride == 16 && cStride == 4 && (t0Stride == 8 || t0Stride == 16)) {
 			const float *fp = (const float *)pos, *ft = (const float *)st0;
 			const uint32_t *fc = (const uint32_t *)clr;
-			for (v = 0; v < numVerts; v++, fp += 4, ft += 2, fc++) {
+			size_t t0Step = t0Stride >> 2;
+			for (v = 0; v < numVerts; v++, fp += 4, ft += t0Step, fc++) {
 				dst[v].x = fp[0]; dst[v].y = fp[1]; dst[v].z = fp[2];
 				dst[v].s0 = ft[0]; dst[v].t0 = ft[1];
 				dst[v].s1 = 0.0f; dst[v].t1 = 0.0f;
 				*(uint32_t *)dst[v].rgba = *fc;
 			}
-		} else if (st0 && st1 && clr && pStride == 16 && t0Stride == 8 && t1Stride == 8 && cStride == 4) {
+		} else if (st0 && st1 && clr && pStride == 16 && cStride == 4 && (t0Stride == 8 || t0Stride == 16) && (t1Stride == 8 || t1Stride == 16)) {
 			const float *fp = (const float *)pos, *ft0 = (const float *)st0, *ft1 = (const float *)st1;
 			const uint32_t *fc = (const uint32_t *)clr;
-			for (v = 0; v < numVerts; v++, fp += 4, ft0 += 2, ft1 += 2, fc++) {
+			size_t t0Step = t0Stride >> 2, t1Step = t1Stride >> 2;
+			for (v = 0; v < numVerts; v++, fp += 4, ft0 += t0Step, ft1 += t1Step, fc++) {
 				dst[v].x = fp[0]; dst[v].y = fp[1]; dst[v].z = fp[2];
 				dst[v].s0 = ft0[0]; dst[v].t0 = ft0[1];
 				dst[v].s1 = ft1[0]; dst[v].t1 = ft1[1];

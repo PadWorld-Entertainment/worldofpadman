@@ -161,6 +161,8 @@ static void gx2_route_finish(void)
 	GX2BE_Finish();
 }
 
+static void gx2_route_disableclientstate(GLenum array) { if (array == GL_COLOR_ARRAY) GX2BE_SetColorPtr(NULL, 0); }
+
 void QGL_Init(void)
 {
 	qglBindTexture          = (void(*)(GLenum,GLuint))gx2_noop_uu;
@@ -201,7 +203,7 @@ void QGL_Init(void)
 	qglAlphaFunc            = gx2_noop_alpharef;
 	qglColor4f              = gx2_noop_color4f;
 	qglColorPointer         = gx2_route_colorptr;
-	qglDisableClientState   = (void(*)(GLenum))gx2_noop_u;
+	qglDisableClientState   = gx2_route_disableclientstate;
 	qglEnableClientState    = (void(*)(GLenum))gx2_noop_u;
 	qglLoadIdentity         = gx2_noop_void;
 	qglLoadMatrixf          = gx2_noop_loadmatrix;

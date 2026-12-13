@@ -27,6 +27,7 @@
 #include "../input/wiiu_input.h"
 #include "../audio/wiiu_snd.h"
 #include "wiiu_account.h"
+#include "wiiu_workers.h"
 /* Exit-only teardown, never vid_restart -- must run before ProcUIShutdown() or it hangs. */
 void GLimp_ShutdownFinal(void);
 #endif
@@ -188,6 +189,7 @@ void Sys_Quit(void)
 #ifndef DEDICATED
 	/* Idempotent safety net -- anything left running here stalls exit()'s OS finalizers. */
 	WiiU_Snd_Shutdown();
+	WiiU_WorkersShutdown();
 	WiiU_Input_Shutdown();
 #endif
 	/* Order matters: handshake, then ProcUIShutdown, then GX2. Swap the last two and it hangs. */
@@ -373,6 +375,7 @@ int main(int argc, char **argv)
 
 			/* Input before Com_Init so IN_Init (inside CL_InitRef) has a live backend. */
 			WiiU_Input_Init();
+			WiiU_WorkersInit();
 			LOGCP("[wop-u] CP2: input ready\n");
 
 			/* Audio before Com_Init or SNDDMA_Init silently disables sound. Silently. */
@@ -480,6 +483,7 @@ int main(int argc, char **argv)
 	LOGCP("[wop-u] main: Com_Shutdown returned\n");
 #ifndef DEDICATED
 	WiiU_Snd_Shutdown();
+	WiiU_WorkersShutdown();
 	WiiU_Input_Shutdown();
 #endif
 	/* Same order as Sys_Quit: handshake to EXITING, ProcUIShutdown, then GX2 teardown. */
