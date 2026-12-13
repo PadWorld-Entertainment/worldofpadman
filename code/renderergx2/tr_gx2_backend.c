@@ -254,6 +254,16 @@ static void GX2BE_UpdateGammaBlock(void)
 	              s_gammaBlock, sizeof(s_gammaBlock));
 }
 
+typedef struct { qboolean active; uint32_t v0, vc, i0, ic; unsigned long bits; int cull, poly, t0, t1; qboolean mir; float mvp[16], mode[4]; } gx2batch_t;
+static gx2batch_t s_bat;
+static void GX2BE_FlushBatch(void) {
+	if (!s_bat.active || !s_bat.ic) { s_bat.active = qfalse; return; }
+	s_bat.active = qfalse;
+	GX2Invalidate(GX2_INVALIDATE_MODE_CPU_ATTRIBUTE_BUFFER, &s_ringVerts[s_bat.v0], s_bat.vc * sizeof(gx2vert_t));
+	GX2Invalidate(GX2_INVALIDATE_MODE_CPU_ATTRIBUTE_BUFFER, &s_ringIndexes[s_bat.i0], s_bat.ic * sizeof(uint32_t));
+	GX2SetAttribBuffer(0, s_bat.vc * sizeof(gx2vert_t), sizeof(gx2vert_t), &s_ringVerts[s_bat.v0]);
+	GX2DrawIndexedEx(GX2_PRIMITIVE_MODE_TRIANGLES, s_bat.ic, GX2_INDEX_TYPE_U32, &s_ringIndexes[s_bat.i0], 0, 1);
+}
 static void GX2BE_EnsureFrame(void)
 {
 	if (s_frameOpen || !s_inited || !s_pipelineReady)
@@ -293,6 +303,7 @@ static void GX2BE_EnsureFrame(void)
 	GX2SetShaderMode(GX2_SHADER_MODE_UNIFORM_BLOCK);
 	GX2SetPixelUniformBlock(s_gammaBlockLoc, sizeof(s_gammaBlock), s_gammaBlock);
 
+	s_bat.active = qfalse;
 	s_frameOpen = qtrue;
 }
 
@@ -493,8 +504,9 @@ static void GX2BE_BindTextureUnit(int tmu, uint32_t samplerLoc)
 
 void GX2BE_GL_State(unsigned long stateBits)
 {
+	if (((gx2beState.stateBits ^ stateBits) & GLS_ATEST_BITS) != 0)
+		s_curPsRow = NULL;
 	gx2beState.stateBits = stateBits;
-	s_curPsRow = NULL;   /* atest may have changed */
 }
 
 void GX2BE_GL_Cull(int cullType)
@@ -504,9 +516,10 @@ void GX2BE_GL_Cull(int cullType)
 
 void GX2BE_GL_TexEnv(int unit, int env)
 {
-	if (unit >= 0 && unit < 2)
+	if (unit >= 0 && unit < 2 && gx2beState.texenv[unit] != env) {
 		gx2beState.texenv[unit] = env;
-	s_curPsRow = NULL;
+		if (unit == 1) s_curPsRow = NULL;
+	}
 }
 
 void GX2BE_BindTexnum(int tmu, int texnum)
@@ -536,12 +549,13 @@ void GX2BE_SetTexCoordPtr(const void *p, int stride)
 
 void GX2BE_SetTexture2DEnabled(int enabled)
 {
-	gx2beState.tex2DEnabled[gx2beState.currenttmu] = enabled;
-	s_curPsRow = NULL;
+	int t = gx2beState.currenttmu;
+	if (t >= 0 && t < 2 && gx2beState.tex2DEnabled[t] != enabled) { gx2beState.tex2DEnabled[t] = enabled; s_curPsRow = NULL; }
 }
 
 void GX2BE_PolygonOffset(float factor, float units)
 {
+	GX2BE_FlushBatch();
 	/* GL polygon offset: o = factor*DZ + units*r; R700 uses the same scale semantics as GL. */
 	GX2SetPolygonOffset(factor, units, factor, units, 0.0f);
 }
@@ -553,6 +567,7 @@ void GX2BE_SetPolygonOffsetEnabled(int enabled)
 
 void GX2BE_SetViewport(int x, int y, int w, int h)
 {
+	GX2BE_FlushBatch();
 	gx2beState.vpX = x; gx2beState.vpY = y;
 	gx2beState.vpW = w; gx2beState.vpH = h;
 
@@ -567,6 +582,7 @@ void GX2BE_SetViewport(int x, int y, int w, int h)
 
 void GX2BE_SetScissor(int x, int y, int w, int h)
 {
+	GX2BE_FlushBatch();
 	int gx2y = glConfig.vidHeight - (y + h);
 
 	GX2BE_EnsureFrame();
@@ -668,6 +684,7 @@ void GX2BE_LoadIdentityModelview(void)
 
 void GX2BE_Clear(qboolean clearColor, qboolean clearDepth, float r, float g, float b)
 {
+	GX2BE_FlushBatch();
 	GX2ColorBuffer *cb;
 	GX2DepthBuffer *db;
 
@@ -722,6 +739,7 @@ static void GX2BE_EmitDraw(const gx2vert_t *stagedVerts, uint32_t numVerts,
                            const uint32_t *stagedIndexes, uint32_t numIndexes,
                            GX2PrimitiveMode prim)
 {
+	GX2BE_FlushBatch();
 	GX2Invalidate(GX2_INVALIDATE_MODE_CPU_ATTRIBUTE_BUFFER,
 	              (void *)stagedVerts, numVerts * sizeof(gx2vert_t));
 
@@ -778,13 +796,23 @@ void GX2BE_DrawTess(int numIndexes, const unsigned int *indexes)
 	if (!numVerts || !gx2beState.posPtr)
 		return;
 
-	dst = GX2BE_AllocVerts(numVerts);
-	if (!dst)
-		return;
-	/* 64-byte-align index segment bases too, same fetch-alignment caution. */
-	s_ringIndexPos = (s_ringIndexPos + 15u) & ~15u;
-	if (s_ringIndexPos + (uint32_t)numIndexes > GX2BE_RING_INDEXES)
-		GX2BE_RingOverflow();
+	if (s_mvpDirty) { GX2BE_MatMul(s_mvp, gx2beState.projMtx, gx2beState.mvMtx); s_mvpDirty = qfalse; }
+	int k0 = gx2beState.boundtex[0], k1 = gx2beState.tex2DEnabled[1] ? gx2beState.boundtex[1] : GX2BE_TEXKEY_FALLBACK;
+	float md[4] = { gx2beState.tex2DEnabled[0] ? 1.f : 0.f, gx2beState.tex2DEnabled[1] ? 1.f : 0.f, (gx2beState.texenv[1] == GL_ADD) ? 1.f : 0.f, 0.f };
+	switch (gx2beState.stateBits & GLS_ATEST_BITS) { case GLS_ATEST_GT_0: md[3]=1.f; break; case GLS_ATEST_LT_80: md[3]=2.f; break; case GLS_ATEST_GE_80: md[3]=3.f; break; }
+	qboolean mrg = s_bat.active && s_bat.bits==gx2beState.stateBits && s_bat.cull==gx2beState.faceCulling && s_bat.poly==gx2beState.polyOffsetOn && s_bat.mir==backEnd.viewParms.isMirror && s_bat.t0==k0 && s_bat.t1==k1 && (s_ringVertPos+numVerts<=GX2BE_RING_VERTS) && (s_ringIndexPos+(uint32_t)numIndexes<=GX2BE_RING_INDEXES) && !memcmp(s_bat.mvp,s_mvp,sizeof(s_mvp)) && !memcmp(s_bat.mode,md,sizeof(md));
+	uint32_t baseV = mrg ? s_bat.vc : 0;
+	if (!mrg) {
+		GX2BE_FlushBatch();
+		dst = GX2BE_AllocVerts(numVerts);
+		if (!dst) return;
+		s_ringIndexPos = (s_ringIndexPos + 15u) & ~15u;
+		if (s_ringIndexPos + (uint32_t)numIndexes > GX2BE_RING_INDEXES) { GX2BE_RingOverflow(); dst = GX2BE_AllocVerts(numVerts); if (!dst) return; }
+		GX2BE_ApplyRenderState(); GX2BE_ApplyUniforms();
+		if (k0 != s_lastTexKey[0]) { GX2BE_BindTextureUnit(0, s_baseSamplerLoc); s_lastTexKey[0] = k0; }
+		if (k1 != s_lastTexKey[1]) { if (gx2beState.tex2DEnabled[1]) GX2BE_BindTextureUnit(1, s_lmSamplerLoc); else { GX2SetPixelTexture(s_whiteTex, s_lmSamplerLoc); GX2SetPixelSampler(&s_samplers[0][0], s_lmSamplerLoc); } s_lastTexKey[1] = k1; }
+		s_bat.active=qtrue; s_bat.v0=s_ringVertPos; s_bat.vc=0; s_bat.i0=s_ringIndexPos; s_bat.ic=0; s_bat.bits=gx2beState.stateBits; s_bat.cull=gx2beState.faceCulling; s_bat.poly=gx2beState.polyOffsetOn; s_bat.mir=backEnd.viewParms.isMirror; s_bat.t0=k0; s_bat.t1=k1; memcpy(s_bat.mvp,s_mvp,sizeof(s_mvp)); memcpy(s_bat.mode,md,sizeof(md));
+	} else { dst = &s_ringVerts[s_ringVertPos]; }
 	dstIdx = &s_ringIndexes[s_ringIndexPos];
 
 	pos = (const byte *)gx2beState.posPtr;
@@ -845,13 +873,10 @@ void GX2BE_DrawTess(int numIndexes, const unsigned int *indexes)
 		}
 	}
 
-	memcpy(dstIdx, indexes, (size_t)numIndexes * sizeof(uint32_t));
-
-	s_ringVertPos += numVerts;
-	s_ringIndexPos += (uint32_t)numIndexes;
-
-	GX2BE_EmitDraw(dst, numVerts, dstIdx, (uint32_t)numIndexes,
-	               GX2_PRIMITIVE_MODE_TRIANGLES);
+	if (!baseV) memcpy(dstIdx, indexes, (size_t)numIndexes * sizeof(uint32_t));
+	else { uint32_t k; for (k = 0; k < (uint32_t)numIndexes; k++) dstIdx[k] = indexes[k] + baseV; }
+	s_ringVertPos += numVerts; s_ringIndexPos += (uint32_t)numIndexes;
+	s_bat.vc += numVerts; s_bat.ic += (uint32_t)numIndexes;
 }
 
 /* ---- immediate mode ------------------------------------------------------ */
@@ -964,8 +989,8 @@ void GX2BE_DeleteAllTexnums(void)
 
 	/* Drain first — GPU may still be sampling these this frame. */
 	GX2BE_WaitGpu();
-	for (i = 1; i <= GX2BE_MAX_TEXTURES; i++)
-		GX2BE_DeleteTexnum(i);
+	for (i = 1; i <= GX2BE_MAX_TEXTURES; i++) if (s_textures[i].tex) { GX2Image_FreeTexture(s_textures[i].tex); s_textures[i].tex = NULL; }
+	s_lastTexKey[0] = s_lastTexKey[1] = GX2BE_TEXKEY_INVALID;
 	s_nextTexnum = 1;
 }
 
@@ -1456,6 +1481,7 @@ void GLimp_EndFrame(void)
 
 	if (!s_frameOpen)
 		return;   /* nothing drawn (backgrounded or pipeline down) */
+	GX2BE_FlushBatch();
 
 	GX2BE_UpdateTVConnected();
 	if (s_tvConnected)
