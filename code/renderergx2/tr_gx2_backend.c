@@ -792,34 +792,56 @@ void GX2BE_DrawTess(int numIndexes, const unsigned int *indexes)
 	st0 = (const byte *)gx2beState.texPtr[0];
 	st1 = (const byte *)gx2beState.texPtr[1];
 
-	for (v = 0; v < numVerts; v++) {
-		const float *p = (const float *)(pos + (size_t)v * gx2beState.posStride);
+	{
+		size_t pStride = (size_t)gx2beState.posStride;
+		size_t t0Stride = (size_t)gx2beState.texStride[0];
+		size_t t1Stride = (size_t)gx2beState.texStride[1];
+		size_t cStride = (size_t)gx2beState.clrStride;
 
-		dst[v].x = p[0];
-		dst[v].y = p[1];
-		dst[v].z = p[2];
-		if (st0) {
-			const float *t = (const float *)(st0 + (size_t)v * gx2beState.texStride[0]);
-			dst[v].s0 = t[0];
-			dst[v].t0 = t[1];
+		if (st0 && !st1 && clr) {
+			for (v = 0; v < numVerts; v++) {
+				const float *p = (const float *)(pos + v * pStride);
+				const float *t = (const float *)(st0 + v * t0Stride);
+				const byte *c = clr + v * cStride;
+				dst[v].x = p[0]; dst[v].y = p[1]; dst[v].z = p[2];
+				dst[v].s0 = t[0]; dst[v].t0 = t[1];
+				dst[v].s1 = 0.0f; dst[v].t1 = 0.0f;
+				*(uint32_t *)dst[v].rgba = *(const uint32_t *)c;
+			}
+		} else if (st0 && st1 && clr) {
+			for (v = 0; v < numVerts; v++) {
+				const float *p = (const float *)(pos + v * pStride);
+				const float *t0 = (const float *)(st0 + v * t0Stride);
+				const float *t1 = (const float *)(st1 + v * t1Stride);
+				const byte *c = clr + v * cStride;
+				dst[v].x = p[0]; dst[v].y = p[1]; dst[v].z = p[2];
+				dst[v].s0 = t0[0]; dst[v].t0 = t0[1];
+				dst[v].s1 = t1[0]; dst[v].t1 = t1[1];
+				*(uint32_t *)dst[v].rgba = *(const uint32_t *)c;
+			}
 		} else {
-			dst[v].s0 = dst[v].t0 = 0.0f;
-		}
-		if (st1) {
-			const float *t = (const float *)(st1 + (size_t)v * gx2beState.texStride[1]);
-			dst[v].s1 = t[0];
-			dst[v].t1 = t[1];
-		} else {
-			dst[v].s1 = dst[v].t1 = 0.0f;
-		}
-		if (clr) {
-			const byte *c = clr + (size_t)v * gx2beState.clrStride;
-			dst[v].rgba[0] = c[0];
-			dst[v].rgba[1] = c[1];
-			dst[v].rgba[2] = c[2];
-			dst[v].rgba[3] = c[3];
-		} else {
-			dst[v].rgba[0] = dst[v].rgba[1] = dst[v].rgba[2] = dst[v].rgba[3] = 255;
+			for (v = 0; v < numVerts; v++) {
+				const float *p = (const float *)(pos + v * pStride);
+				dst[v].x = p[0]; dst[v].y = p[1]; dst[v].z = p[2];
+				if (st0) {
+					const float *t = (const float *)(st0 + v * t0Stride);
+					dst[v].s0 = t[0]; dst[v].t0 = t[1];
+				} else {
+					dst[v].s0 = dst[v].t0 = 0.0f;
+				}
+				if (st1) {
+					const float *t = (const float *)(st1 + v * t1Stride);
+					dst[v].s1 = t[0]; dst[v].t1 = t[1];
+				} else {
+					dst[v].s1 = dst[v].t1 = 0.0f;
+				}
+				if (clr) {
+					const byte *c = clr + v * cStride;
+					*(uint32_t *)dst[v].rgba = *(const uint32_t *)c;
+				} else {
+					*(uint32_t *)dst[v].rgba = 0xFFFFFFFFu;
+				}
+			}
 		}
 	}
 
