@@ -382,6 +382,11 @@ AddBotToSpawnQueue
 */
 static void AddBotToSpawnQueue(int clientNum, int delay) {
 	int n;
+#ifdef __WIIU__
+	if (level.time < 5000) {
+		delay = 0;
+	}
+#endif
 
 	for (n = 0; n < BOT_SPAWN_QUEUE_DEPTH; n++) {
 		if (!botSpawnQueue[n].spawnTime) {

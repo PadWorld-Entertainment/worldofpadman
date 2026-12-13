@@ -1698,8 +1698,13 @@ static void S_AL_StreamDie(int stream) {
 
 //===========================================================================
 
+#ifdef __WIIU__
+#define NUM_MUSIC_BUFFERS 16
+#define MUSIC_BUFFER_SIZE 16384
+#else
 #define NUM_MUSIC_BUFFERS 4
 #define MUSIC_BUFFER_SIZE 4096
+#endif
 
 static qboolean musicPlaying = qfalse;
 static srcHandle_t musicSourceHandle = -1;
