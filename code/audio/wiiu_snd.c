@@ -187,6 +187,9 @@ static void wiiu_release_voices(void)
 
 void WiiU_Snd_Init(void)
 {
+#ifdef USE_OPENAL
+    return;
+#endif
     if (s_ax_init)
         return;
 
@@ -213,6 +216,9 @@ static void wiiu_snd_stop(void)
 
 void WiiU_Snd_Shutdown(void)
 {
+#ifdef USE_OPENAL
+    return;
+#endif
     wiiu_snd_stop();
 
     if (s_ax_init) {
@@ -224,6 +230,9 @@ void WiiU_Snd_Shutdown(void)
 /* ProcUI foreground/background transitions (Home menu invoked/dismissed). */
 void WiiU_Snd_ReleaseForeground(void)
 {
+#ifdef USE_OPENAL
+    return;
+#endif
     if (!s_snd_active)
         return;
     wiiu_release_voices();
@@ -231,6 +240,9 @@ void WiiU_Snd_ReleaseForeground(void)
 
 void WiiU_Snd_AcquireForeground(void)
 {
+#ifdef USE_OPENAL
+    return;
+#endif
     if (!s_snd_active || !s_ax_init)
         return;
 
@@ -247,6 +259,10 @@ static int s_snd_pause_depth = 0;
 
 void WiiU_Snd_SetPaused(qboolean paused)
 {
+#ifdef USE_OPENAL
+    (void)paused;
+    return;
+#endif
     if (!s_snd_active)
         return;
     if (paused) {
