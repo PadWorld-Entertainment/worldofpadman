@@ -394,7 +394,16 @@ Record more audio from the hardware if required and encode it into Opus
  data for later transmission.
 ===============
 */
+#ifdef __PS5__
+extern int ps5_voipTailUntilMs;
+#endif
 static void CL_CaptureVoip(void) {
+#ifdef __PS5__
+	if (ps5_voipTailUntilMs && Sys_Milliseconds() >= ps5_voipTailUntilMs) {
+		ps5_voipTailUntilMs = 0;
+		Cvar_Set("cl_voipSend", "0");
+	}
+#endif
 	const float audioMult = cl_voipCaptureMult->value;
 	const qboolean useVad = (cl_voipUseVAD->integer != 0);
 	qboolean initialFrame = qfalse;

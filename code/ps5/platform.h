@@ -165,6 +165,10 @@ typedef void (*audio_fill_fn)(int16_t *frames, int count, void *user);
 bool audio_start(audio_fill_fn fill, void *user);
 /* Stops the thread and closes the output; call it before what fill uses goes. */
 void audio_stop(void);
+bool audio_in_start(void);
+void audio_in_stop(void);
+int audio_in_available(void);
+int audio_in_read(int16_t *dst, int samples);
 
 #ifdef __cplusplus
 }

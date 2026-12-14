@@ -106,6 +106,7 @@ void SNDDMA_Shutdown( void )
 {
 	if ( !snd_inited )
 		return;
+	audio_in_stop();
 	audio_stop();
 	pthread_mutex_lock( &snd_lock );
 	snd_inited = qfalse;
@@ -127,4 +128,30 @@ void SNDDMA_BeginPainting( void )
 	pthread_mutex_lock( &snd_lock );
 }
 
+void SNDDMA_MasterGain( float val ) { (void)val; }
 void SNDDMA_SoundInfo( void ) { Com_Printf( "PS5 AudioOut: %d Hz, %d ch\n", dma.speed, dma.channels ); }
+
+#ifdef USE_VOIP
+void SNDDMA_StartCapture( void )
+{
+	if ( !audio_in_start() )
+		Com_Printf( "PS5 sound: microphone capture unavailable\n" );
+}
+
+int SNDDMA_AvailableCaptureSamples( void )
+{
+	return audio_in_available();
+}
+
+void SNDDMA_Capture( int samples, byte *data )
+{
+	int got = audio_in_read( (int16_t *)data, samples );
+	if ( got < samples && data )
+		memset( (int16_t *)data + got, 0, (size_t)( samples - got ) * sizeof( int16_t ) );
+}
+
+void SNDDMA_StopCapture( void )
+{
+	audio_in_stop();
+}
+#endif

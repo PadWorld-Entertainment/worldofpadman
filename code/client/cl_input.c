@@ -264,14 +264,24 @@ static void IN_StrafeUp(void) {
 }
 
 #ifdef USE_VOIP
+#ifdef __PS5__
+int ps5_voipTailUntilMs = 0;
+#endif
 static void IN_VoipRecordDown(void) {
 	IN_KeyDown(&in_voiprecord);
+#ifdef __PS5__
+	ps5_voipTailUntilMs = 0;
+#endif
 	Cvar_Set("cl_voipSend", "1");
 }
 
 static void IN_VoipRecordUp(void) {
 	IN_KeyUp(&in_voiprecord);
+#ifdef __PS5__
+	ps5_voipTailUntilMs = Sys_Milliseconds() + 300;
+#else
 	Cvar_Set("cl_voipSend", "0");
+#endif
 }
 #endif
 

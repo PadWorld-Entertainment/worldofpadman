@@ -54,6 +54,10 @@ int sceAudioOutOpen(int32_t user, int32_t type, int32_t index, uint32_t grain, u
                     uint32_t format);
 int sceAudioOutOutput(int32_t port, const void *samples);
 int sceAudioOutClose(int32_t port);
+int sceAudioInInit(void);
+int sceAudioInOpen(int32_t user, int32_t type, int32_t index, uint32_t grain, uint32_t rate, uint32_t format);
+int sceAudioInInput(int32_t port, void *samples);
+int sceAudioInClose(int32_t port);
 int sceKernelUsleep(uint32_t microseconds);
 
 void
@@ -656,6 +660,129 @@ audio_start(audio_fill_fn fill, void *user)
    }
    say("audio: 48 kHz stereo on port %d", (int)audio_port);
    return true;
+}
+
+
+#define AUDIO_IN_RING_SAMPLES 16384
+static int32_t audio_in_port = -1;
+static pthread_t audio_in_thread;
+static atomic_bool audio_in_running;
+static pthread_mutex_t audio_in_lock = PTHREAD_MUTEX_INITIALIZER;
+static int16_t audio_in_ring[AUDIO_IN_RING_SAMPLES];
+static uint32_t audio_in_write_pos;
+static uint32_t audio_in_read_pos;
+static uint32_t audio_in_count;
+
+static void *
+audio_in_main(void *unused)
+{
+   (void)unused;
+   static int16_t grain[AUDIO_GRAIN] __attribute__((aligned(64)));
+   unsigned errors = 0;
+   while (atomic_load(&audio_in_running)) {
+      if (sceAudioInInput(audio_in_port, grain) < 0) {
+         if (errors++ == 0)
+            say("audio_in: sceAudioInInput failed");
+         sceKernelUsleep(5000);
+         continue;
+      }
+      pthread_mutex_lock(&audio_in_lock);
+      for (uint32_t i = 0; i < AUDIO_GRAIN; i++) {
+         int32_t v = (int32_t)grain[i] * 12;
+         if (v > 18000) v = 18000 + ((v - 18000) >> 3);
+         else if (v < -18000) v = -18000 + ((v + 18000) >> 3);
+         if (v > 30000) v = 30000;
+         else if (v < -30000) v = -30000;
+         if (audio_in_count < AUDIO_IN_RING_SAMPLES) {
+            audio_in_ring[audio_in_write_pos] = (int16_t)v;
+            audio_in_write_pos = (audio_in_write_pos + 1) % AUDIO_IN_RING_SAMPLES;
+            audio_in_count++;
+         }
+      }
+      pthread_mutex_unlock(&audio_in_lock);
+   }
+   return NULL;
+}
+
+bool
+audio_in_start(void)
+{
+   if (audio_in_port >= 0)
+      return true;
+   if (system_library("libSceAudioIn.sprx") < 0) {
+      say("audio_in: libSceAudioIn.sprx not loaded");
+      return false;
+   }
+   (void)sceUserServiceInitialize(NULL);
+   int32_t user = -1;
+   (void)sceUserServiceGetInitialUser(&user);
+   const int init = sceAudioInInit();
+   if (init < 0 && init != AUDIO_ALREADY_INITIALISED) {
+      say("audio_in: sceAudioInInit 0x%08x", (unsigned)init);
+      return false;
+   }
+   /* Voice chat port (type 0): 256 frames, 48 kHz, 16-bit mono (param 0). */
+   audio_in_port = sceAudioInOpen(user, 0, 0, AUDIO_GRAIN, 48000, 0);
+   if (audio_in_port < 0)
+      audio_in_port = sceAudioInOpen(0xff, 0, 0, AUDIO_GRAIN, 48000, 0);
+   if (audio_in_port < 0) {
+      say("audio_in: sceAudioInOpen 0x%08x", (unsigned)audio_in_port);
+      audio_in_port = -1;
+      return false;
+   }
+   pthread_mutex_lock(&audio_in_lock);
+   audio_in_write_pos = 0;
+   audio_in_read_pos = 0;
+   audio_in_count = 0;
+   pthread_mutex_unlock(&audio_in_lock);
+   atomic_store(&audio_in_running, true);
+   if (pthread_create(&audio_in_thread, NULL, audio_in_main, NULL) != 0) {
+      say("audio_in: no thread");
+      atomic_store(&audio_in_running, false);
+      (void)sceAudioInClose(audio_in_port);
+      audio_in_port = -1;
+      return false;
+   }
+   say("audio_in: 48 kHz mono on port %d (user %d)", (int)audio_in_port, (int)user);
+   return true;
+}
+
+void
+audio_in_stop(void)
+{
+   if (audio_in_port < 0)
+      return;
+   atomic_store(&audio_in_running, false);
+   pthread_join(audio_in_thread, NULL);
+   (void)sceAudioInClose(audio_in_port);
+   audio_in_port = -1;
+}
+
+int
+audio_in_available(void)
+{
+   if (audio_in_port < 0)
+      return 0;
+   pthread_mutex_lock(&audio_in_lock);
+   int n = (int)audio_in_count;
+   pthread_mutex_unlock(&audio_in_lock);
+   return n;
+}
+
+int
+audio_in_read(int16_t *dst, int samples)
+{
+   if (audio_in_port < 0 || !dst || samples <= 0)
+      return 0;
+   pthread_mutex_lock(&audio_in_lock);
+   int n = samples < (int)audio_in_count ? samples : (int)audio_in_count;
+   for (int i = 0; i < n; i++) {
+      dst[i] = audio_in_ring[audio_in_read_pos];
+      audio_in_read_pos = (audio_in_read_pos + 1) % AUDIO_IN_RING_SAMPLES;
+   }
+   audio_in_count -= (uint32_t)n;
+   pthread_mutex_unlock(&audio_in_lock);
+   return n;
 }
 
 void
