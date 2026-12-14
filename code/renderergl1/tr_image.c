@@ -1103,6 +1103,45 @@ Finds or loads the given image.
 Returns NULL if it fails, not a default image.
 ==============
 */
+#ifdef __WIIU__
+typedef struct wiiu_pic_cache_s { char name[MAX_QPATH]; int width, height; byte *rgba; struct wiiu_pic_cache_s *next; } wiiu_pic_cache_t;
+#define WIIU_PIC_CACHE_HASH 256
+static wiiu_pic_cache_t *s_picCache[WIIU_PIC_CACHE_HASH];
+static size_t s_picCacheBytes = 0;
+
+static unsigned int WiiU_PicHash(const char *n) {
+	unsigned int h = 5381;
+	while (*n) { char c = *n++; if (c >= 'A' && c <= 'Z') c += 32; h = ((h << 5) + h) ^ (unsigned char)c; }
+	return h & (WIIU_PIC_CACHE_HASH - 1);
+}
+static byte *WiiU_PicLookup(const char *n, int *w, int *h) {
+	unsigned int i = WiiU_PicHash(n); wiiu_pic_cache_t *e;
+	for (e = s_picCache[i]; e; e = e->next) if (!Q_stricmp(e->name, n)) {
+		size_t sz = (size_t)e->width * e->height * 4; byte *cp = ri.Malloc((int)sz);
+		if (cp) { memcpy(cp, e->rgba, sz); *w = e->width; *h = e->height; } return cp;
+	}
+	return NULL;
+}
+static void WiiU_PicStore(const char *n, byte **pic, int *w, int *h) {
+	int cw = *w, ch = *h; byte *src = *pic; size_t sz; unsigned int i; wiiu_pic_cache_t *e;
+	if (!src || cw <= 0 || ch <= 0) return;
+	while (cw > 512 || ch > 512) {
+		int nw = cw >> 1, nh = ch >> 1, x, y; byte *dst = (nw > 0 && nh > 0) ? ri.Malloc(nw * nh * 4) : NULL;
+		if (!dst) break;
+		for (y = 0; y < nh; y++) {
+			const byte *r0 = src + (y * 2) * cw * 4, *r1 = r0 + cw * 4; byte *out = dst + y * nw * 4;
+			for (x = 0; x < nw; x++) { int c; for (c = 0; c < 4; c++) out[x*4+c] = (byte)(((int)r0[x*8+c]+r0[x*8+4+c]+r1[x*8+c]+r1[x*8+4+c])>>2); }
+		}
+		ri.Free(src); src = dst; cw = nw; ch = nh;
+	}
+	*pic = src; *w = cw; *h = ch; sz = (size_t)cw * ch * 4;
+	if (s_picCacheBytes + sz > 48 * 1024 * 1024) return;
+	e = malloc(sizeof(*e)); if (!e) return; e->rgba = malloc(sz); if (!e->rgba) { free(e); return; }
+	Q_strncpyz(e->name, n, MAX_QPATH); e->width = cw; e->height = ch; memcpy(e->rgba, src, sz);
+	i = WiiU_PicHash(n); e->next = s_picCache[i]; s_picCache[i] = e; s_picCacheBytes += sz;
+}
+#endif
+
 image_t *R_FindImageFile(const char *name, imgType_t type, imgFlags_t flags) {
 	image_t *image;
 	int width, height;
@@ -1148,7 +1187,15 @@ image_t *R_FindImageFile(const char *name, imgType_t type, imgFlags_t flags) {
 	#if defined(WIIU_GX2BE)
 	WiiU_Snd_SetPaused(qtrue);
 #endif
+#ifdef __WIIU__
+	pic = (!(flags & (IMGFLAG_MIPMAP | IMGFLAG_PICMIP))) ? WiiU_PicLookup(name, &width, &height) : NULL;
+	if (!pic) {
+		R_LoadImage(name, &pic, &width, &height);
+		if (pic && !(flags & (IMGFLAG_MIPMAP | IMGFLAG_PICMIP))) WiiU_PicStore(name, &pic, &width, &height);
+	}
+#else
 	R_LoadImage(name, &pic, &width, &height);
+#endif
 	#if defined(WIIU_GX2BE)
 	WiiU_Snd_SetPaused(qfalse);
 #endif
