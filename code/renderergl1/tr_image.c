@@ -1284,7 +1284,7 @@ static void WiiU_SdPackAppend(const char *n, const byte *rgba, int w, int h) {
 	memset(nm, 0, sizeof(nm)); Q_strncpyz(nm, n, MAX_QPATH);
 	meta[0] = w; meta[1] = h; meta[2] = hasAlpha ? 2 : 1;
 	if (!s_sdAtEnd) { fseek(s_sdFile, 0, SEEK_END); s_sdAtEnd = 1; }
-	if (ftell(s_sdFile) > (128 * 1024 * 1024)) { free(p16); return; }
+	if (ftell(s_sdFile) > (160 * 1024 * 1024)) { free(p16); return; }
 	fwrite(nm, 1, MAX_QPATH, s_sdFile);
 	fwrite(meta, sizeof(int), 3, s_sdFile);
 	pos = ftell(s_sdFile);
