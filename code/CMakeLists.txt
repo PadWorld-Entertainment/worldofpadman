@@ -282,7 +282,7 @@ endfunction()
 function(add_qvm)
 	set(_OPTIONS_ARGS)
 	set(_ONE_VALUE_ARGS TARGET)
-	set(_MULTI_VALUE_ARGS SRCS DEFINES)
+	set(_MULTI_VALUE_ARGS SRCS DEFINES DEPENDS)
 
 	cmake_parse_arguments(_QVM "${_OPTIONS_ARGS}" "${_ONE_VALUE_ARGS}" "${_MULTI_VALUE_ARGS}" ${ARGN} )
 
@@ -303,7 +303,7 @@ function(add_qvm)
 				OUTPUT ${q3asm_outfile}
 				COMMAND q3lcc
 				ARGS ${compileflags} -o "\"${q3asm_outfile}\"" "\"${CMAKE_CURRENT_SOURCE_DIR}/${srcfile}\""
-				DEPENDS q3lcc ${CMAKE_CURRENT_SOURCE_DIR}/${srcfile} ${CODE_DIR}/game/bg_public.h
+				DEPENDS q3lcc ${CMAKE_CURRENT_SOURCE_DIR}/${srcfile} ${CODE_DIR}/game/bg_public.h ${_QVM_DEPENDS}
 			)
 			set_source_files_properties(${q3asm_outfile} PROPERTIES GENERATED TRUE)
 			list(APPEND QVM_SRCS ${q3asm_outfile})

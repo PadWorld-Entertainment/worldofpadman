@@ -166,9 +166,11 @@ static void UI_GraphicsOptions_GetRenderers(void) {
 	} else {
 		Q_strncpyz(rendererStrings[0], "opengl1", sizeof(rendererStrings[0]));
 		Q_strncpyz(rendererStrings[1], "opengl2", sizeof(rendererStrings[1]));
+		Q_strncpyz(rendererStrings[2], "vulkan", sizeof(rendererStrings[2]));
 		detectedRenderers[0] = rendererStrings[0];
 		detectedRenderers[1] = rendererStrings[1];
-		detectedRenderers[2] = NULL;
+		detectedRenderers[2] = rendererStrings[2];
+		detectedRenderers[3] = NULL;
 	}
 }
 
@@ -343,8 +345,9 @@ UI_GraphicsOptions_UpdateMenuItems
 static void UI_GraphicsOptions_UpdateMenuItems(void) {
 
 #ifdef USE_RENDERER_DLOPEN
-	if (Q_stricmp(UI_Cvar_VariableString("cl_renderer"), "opengl2") ||
-		(detectedRenderers[s_graphicsoptions.renderer.curvalue] && Q_stricmp(detectedRenderers[s_graphicsoptions.renderer.curvalue], "opengl2"))) {
+	if (!UI_RendererSupportsEffects(UI_Cvar_VariableString("cl_renderer")) ||
+		(detectedRenderers[s_graphicsoptions.renderer.curvalue] &&
+		 !UI_RendererSupportsEffects(detectedRenderers[s_graphicsoptions.renderer.curvalue]))) {
 		s_graphicsoptions.effects.generic.flags |= QMF_GRAYED;
 	} else {
 		s_graphicsoptions.effects.generic.flags &= ~QMF_GRAYED;
@@ -690,7 +693,7 @@ static void UI_GraphicsOptions_SetMenuItems(void) {
 	s_graphicsoptions.ct.curvalue = UI_GetCvarInt("r_ext_compressed_textures");
 
 #ifdef USE_RENDERER_DLOPEN
-	if (!Q_stricmp(UI_Cvar_VariableString("cl_renderer"), "opengl2")) {
+	if (UI_RendererSupportsEffects(UI_Cvar_VariableString("cl_renderer"))) {
 		if (trap_Cvar_VariableValue("r_ext_framebuffer_multisample") > 2) {
 			s_graphicsoptions.aa.curvalue = ceil(sqrt(trap_Cvar_VariableValue("r_ext_framebuffer_multisample")));
 		} else {

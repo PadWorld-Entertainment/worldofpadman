@@ -933,6 +933,10 @@ const char *UI_Cvar_VariableString(const char *var_name) {
 	return buffer;
 }
 
+qboolean UI_RendererSupportsEffects(const char *renderer) {
+	return (renderer && (!Q_stricmp(renderer, "opengl2") || !Q_stricmp(renderer, "vulkan"))) ? qtrue : qfalse;
+}
+
 #if 0
 /*
 =================

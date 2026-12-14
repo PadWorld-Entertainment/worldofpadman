@@ -712,6 +712,7 @@ extern void UI_PopMenu(void);
 extern void UI_ForceMenuOff(void);
 extern const char *UI_Argv(int arg);
 extern const char *UI_Cvar_VariableString(const char *var_name);
+extern qboolean UI_RendererSupportsEffects(const char *renderer);
 extern void UI_Refresh(int time);
 extern void UI_StartDemoLoop(void);
 extern uiStatic_t uis;

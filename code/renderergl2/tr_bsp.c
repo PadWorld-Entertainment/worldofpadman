@@ -2675,6 +2675,29 @@ static void R_CalcVertexLightDirs(void) {
 	}
 }
 
+static void R_LoadWorldSun(void) {
+	const shaderSun_t *sun = NULL;
+	int i;
+
+	for (i = 0; i < s_worldData.numsurfaces; i++) {
+		const shader_t *shader = s_worldData.surfaces[i].shader;
+		if (shader->remappedShader)
+			shader = shader->remappedShader;
+		if ((shader->isSky || (shader->surfaceFlags & SURF_SKY)) && shader->sun.type > (sun ? sun->type : SHADER_SUN_NONE))
+			sun = &shader->sun;
+	}
+
+	if (sun) {
+		VectorCopy(sun->direction, tr.sunDirection);
+		VectorCopy(sun->light, tr.sunLight);
+		if (sun->type == SHADER_SUN_GL2 && r_sunShadows->integer) {
+			tr.sunShadows = qtrue;
+			tr.sunShadowScale = sun->shadowScale;
+		}
+	}
+	R_SetMapSunDirection(sun);
+}
+
 /*
 =================
 RE_LoadWorldMap
@@ -2697,6 +2720,7 @@ void RE_LoadWorldMap(const char *name) {
 
 	// set default map light scale
 	tr.sunShadowScale = 0.5f;
+	tr.sunShadows = qfalse;
 
 	// set default sun direction to be used if it isn't
 	// overridden by a shader
@@ -2765,6 +2789,7 @@ void RE_LoadWorldMap(const char *name) {
 	R_LoadSubmodels(&header->lumps[LUMP_MODELS]);
 	R_LoadVisibility(&header->lumps[LUMP_VISIBILITY]);
 	R_LoadLightGrid(&header->lumps[LUMP_LIGHTGRID]);
+	R_LoadWorldSun();
 
 	// determine vertex light directions
 	R_CalcVertexLightDirs();

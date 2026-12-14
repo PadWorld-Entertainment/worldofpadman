@@ -524,6 +524,7 @@ typedef struct {
 
 	char skylensflare[128];
 	vec3_t skylensflare_dir;
+	qboolean skylensflareUsesSun;
 
 	// History of player chat and icons
 	// Used (instead of code in cl_console) when con_notifytime <= 0
@@ -1341,7 +1342,6 @@ extern vmCvar_t cg_warmupReady;
 extern vmCvar_t cg_curWarmupReady;
 
 extern vmCvar_t cg_sky;
-extern vmCvar_t cg_skyLensflare;
 
 extern vmCvar_t cg_timestamps;
 

@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/qcommon.h"
 #include "../renderercommon/tr_public.h"
 #include "../renderercommon/tr_common.h"
+#include "../renderercommon/tr_shared.h"
 #include "../renderercommon/iqm.h"
 #include "../renderercommon/qgl.h"
 
@@ -323,6 +324,7 @@ typedef struct shader_s {
 
 	qboolean isSky;
 	skyParms_t sky;
+	shaderSun_t sun;
 	fogParms_t fogParms;
 
 	float portalRange; // distance to fog out at
