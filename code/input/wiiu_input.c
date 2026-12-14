@@ -975,7 +975,7 @@ static void WiiU_KbdKey(KBDKeyEvent *ev) {
     s_kbdHead = next;
 }
 static int WiiU_HidToKey(uint8_t hid) {
-    static const int sym[12] = { '-', '=', '[', ']', '\\', '#', ';', '\'', '~', ',', '.', '/' };
+    static const int sym[12] = { '-', '=', '[', ']', '\\', '#', ';', '\'', K_CONSOLE, ',', '.', '/' };
     if (hid >= 0x04 && hid <= 0x1D) return 'a' + (hid - 0x04);
     if (hid >= 0x1E && hid <= 0x26) return '1' + (hid - 0x1E);
     if (hid == 0x27) return '0';
@@ -1014,7 +1014,7 @@ static void WiiU_KbdPump(void) {
         if (key > 0) Com_QueueEvent(0, SE_KEY, key, ev.down, 0, NULL);
         if (ev.down) {
             if (key == K_BACKSPACE) Com_QueueEvent(0, SE_CHAR, 8, 0, 0, NULL);
-            else if (ev.utf16 >= 32 && ev.utf16 <= 126 && key != '~') Com_QueueEvent(0, SE_CHAR, (int)ev.utf16, 0, 0, NULL);
+            else if (ev.utf16 >= 32 && ev.utf16 <= 126 && key != K_CONSOLE) Com_QueueEvent(0, SE_CHAR, (int)ev.utf16, 0, 0, NULL);
         }
     }
 }
