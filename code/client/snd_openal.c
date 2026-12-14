@@ -2138,7 +2138,6 @@ static void S_AL_SoundList(void) {
 #include <malloc.h>
 #include <mic/mic.h>
 #include <coreinit/cache.h>
-#include <coreinit/cache.h>
 static MICHandle s_wiiuMic = -1;
 static MICWorkMemory s_wiiuMicMem;
 static qboolean s_wiiuMicOpen = qfalse;
@@ -2185,7 +2184,9 @@ static int S_AL_AvailableCaptureSamples(void) {
 	if (s_wiiuMic < 0 || !s_wiiuMicOpen) return 0;
 	memset(&st, 0, sizeof(st));
 	if (MICGetStatus(s_wiiuMic, &st) != MIC_ERROR_OK) return 0;
-	return (st.availableData * 3) / 2;
+	/* Reserve 2 extra source samples so 2:3 interpolation never runs dry */
+	if (st.availableData <= 2) return 0;
+	return ((st.availableData - 2) * 3) / 2;
 }
 
 static float s_wiiuMicHpPrevIn = 0.0f;
@@ -2215,7 +2216,7 @@ static int16_t WiiU_MicFilterAndBoost(int raw) {
 	return (int16_t)v;
 }
 
-static float s_wiiuMicPhase = 0.0f;
+static int s_wiiuMicPhaseNum = 0;
 static int16_t s_wiiuMicPrevSample = 0;
 static int16_t s_wiiuMicCurSample = 0;
 
@@ -2225,15 +2226,14 @@ static void S_AL_Capture(int samples, byte *data) {
 	const int16_t *src = (const int16_t *)s_wiiuMicMem.sampleBuffer;
 	int16_t *dst = (int16_t *)data;
 	int avail = 0, consumed = 0, i;
-	const float step = 2.0f / 3.0f; /* exact 32 kHz -> 48 kHz ratio */
 	if (s_wiiuMic < 0 || !s_wiiuMicOpen || !src || samples <= 0) return;
 	memset(&st, 0, sizeof(st));
 	if (MICGetStatus(s_wiiuMic, &st) == MIC_ERROR_OK) avail = st.availableData;
 	DCInvalidateRange(s_wiiuMicMem.sampleBuffer, s_wiiuMicMem.sampleMaxCount * 2);
 	for (i = 0; i < samples; i++) {
-		s_wiiuMicPhase += step;
-		while (s_wiiuMicPhase >= 1.0f) {
-			s_wiiuMicPhase -= 1.0f;
+		s_wiiuMicPhaseNum += 2;
+		while (s_wiiuMicPhaseNum >= 3) {
+			s_wiiuMicPhaseNum -= 3;
 			s_wiiuMicPrevSample = s_wiiuMicCurSample;
 			if (consumed < avail) {
 				s_wiiuMicCurSample = WiiU_MicFilterAndBoost((int)src[s_wiiuMicReadPos]);
@@ -2241,7 +2241,13 @@ static void S_AL_Capture(int samples, byte *data) {
 				consumed++;
 			}
 		}
-		dst[i] = (int16_t)((float)s_wiiuMicPrevSample + s_wiiuMicPhase * (float)(s_wiiuMicCurSample - s_wiiuMicPrevSample));
+		if (s_wiiuMicPhaseNum == 0) {
+			dst[i] = s_wiiuMicCurSample;
+		} else if (s_wiiuMicPhaseNum == 1) {
+			dst[i] = (int16_t)((2 * (int)s_wiiuMicPrevSample + (int)s_wiiuMicCurSample) / 3);
+		} else {
+			dst[i] = (int16_t)(((int)s_wiiuMicPrevSample + 2 * (int)s_wiiuMicCurSample) / 3);
+		}
 	}
 	if (consumed > 0) MICSetDataConsumed(s_wiiuMic, consumed);
 }
