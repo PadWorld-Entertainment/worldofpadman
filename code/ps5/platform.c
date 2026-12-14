@@ -90,6 +90,8 @@ now_seconds(void)
  * _start both kill it, and the console then reports a crash over a run that
  * worked. The CRT calls this after main returns; the shell closes the title
  * asynchronously, so it must wait and never return. */
+void catchReturnFromMain(int status);
+
 void
 catchReturnFromMain(int status)
 {

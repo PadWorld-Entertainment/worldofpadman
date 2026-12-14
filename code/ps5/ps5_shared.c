@@ -72,6 +72,7 @@ int Sys_Milliseconds( void )
 }
 
 
+char *strlwr( char *s );
 char *strlwr( char *s ) {
   if ( s==NULL ) { // bk001204 - paranoia
     assert(0);
@@ -354,6 +355,13 @@ FILE *Sys_FOpen( const char *ospath, const char *mode )
 	return f;
 }
 
+
+qboolean Sys_ResetReadOnlyAttribute( const char *ospath );
+void Sys_ShowConsole( int visLevel, qboolean quitOnClose );
+void *Sys_LoadLibrary( const char *name );
+void Sys_UnloadLibrary( void *handle );
+void *Sys_LoadFunction( void *handle, const char *name );
+int Sys_LoadFunctionErrors( void );
 
 qboolean Sys_ResetReadOnlyAttribute( const char *ospath )
 {

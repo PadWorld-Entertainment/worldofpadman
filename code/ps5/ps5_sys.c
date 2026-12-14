@@ -27,6 +27,28 @@ void IN_Frame( void );
 void catchReturnFromMain( int status );
 static qboolean sys_exiting;
 
+void Q_NORETURN Sys_Exit( int code );
+void QDECL Sys_SetStatus( const char *format, ... );
+void Sys_SendKeyEvents( void );
+void Sys_BeginProfiling( void );
+const char *Sys_DefaultBasePath( void );
+unsigned int ps5q3_if_nametoindex( const char *name );
+int ps5q3_getnameinfo( const struct sockaddr *sa, socklen_t salen, char *host, size_t hostlen, char *serv, size_t servlen, int flags );
+int ps5q3_ioctl( int fd, unsigned long request, ... );
+const char *ps5q3_gai_strerror( int code );
+int ps5q3_getaddrinfo( const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **result );
+void ps5q3_freeaddrinfo( struct addrinfo *info );
+mode_t ps5q3_umask( mode_t mask );
+void DISCORD_Init( void );
+void DISCORD_Close( void );
+void DISCORD_EnqueueMessage( const char *msg );
+void HTTP_Init( void );
+void HTTP_SetTimeouts( int c, int t );
+void HTTP_Close( void );
+struct hostent *ps5q3_gethostbyname( const char *name );
+ssize_t ps5q3_readlink( const char *path, char *buf, size_t bufsiz );
+int ps5q3_mkstemp( char *tmpl );
+
 void Q_NORETURN Sys_Exit( int code )
 {
 	say( "ends: status %d", code );
