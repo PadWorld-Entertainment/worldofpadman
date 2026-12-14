@@ -1301,6 +1301,7 @@ GX2Texture *GX2BE_GetTexture(int texnum)
 static uint32_t GX2BE_ClampedSwapInterval(void)
 {
 	int v = r_swapInterval ? r_swapInterval->integer : 1;
+	if (v <= 0) return 0u;
 	return (v >= 2) ? 2u : 1u;
 }
 
