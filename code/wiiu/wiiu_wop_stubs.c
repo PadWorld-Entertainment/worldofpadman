@@ -89,3 +89,16 @@ int Cin_OGM_Init(cinematics_t *cin, const char *filename) { (void)cin; (void)fil
 int Cin_OGM_Run(cinematics_t *cin, int time) { (void)cin; (void)time; return 0; }
 void Cin_OGM_Shutdown(cinematics_t *cin) { (void)cin; }
 unsigned char *Cin_OGM_GetOutput(cinematics_t *cin, int *outWidth, int *outHeight) { (void)cin; (void)outWidth; (void)outHeight; return NULL; }
+
+#include <errno.h>
+#include <malloc.h>
+int posix_memalign(void **memptr, size_t alignment, size_t size)
+{
+	if (!memptr || alignment < sizeof(void *) || (alignment & (alignment - 1)) != 0)
+		return EINVAL;
+	void *ptr = memalign(alignment, size);
+	if (!ptr)
+		return ENOMEM;
+	*memptr = ptr;
+	return 0;
+}

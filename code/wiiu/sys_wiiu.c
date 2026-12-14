@@ -144,25 +144,36 @@ FILE *Sys_FOpen(const char *ospath, const char *mode)
 	if (ext && (!Q_stricmp(ext, ".pk3") || !Q_stricmp(ext, ".ogg"))) {
 		if (fseek(fp, 0, SEEK_END) == 0) {
 			long sz = ftell(fp);
-			if (sz > 0 && sz <= 16 * 1024 * 1024) {
+			if (sz > 0 && sz <= 64 * 1024 * 1024 && !strstr(ospath, "wop_video")) {
 				FILE *mf = fmemopen(NULL, (size_t)sz, "rb+");
 				if (mf) {
-					void *tmp = malloc((size_t)sz);
+					const size_t chunk = 256 * 1024;
+					void *tmp = malloc(chunk);
 					if (tmp) {
+						size_t rem = (size_t)sz;
+						qboolean ok = qtrue;
 						rewind(fp);
-						if (fread(tmp, 1, (size_t)sz, fp) == (size_t)sz && fwrite(tmp, 1, (size_t)sz, mf) == (size_t)sz) {
-							free(tmp);
+						while (rem > 0) {
+							size_t n = rem < chunk ? rem : chunk;
+							if (fread(tmp, 1, n, fp) != n || fwrite(tmp, 1, n, mf) != n) {
+								ok = qfalse;
+								break;
+							}
+							rem -= n;
+						}
+						free(tmp);
+						if (ok) {
 							fclose(fp);
 							rewind(mf);
 							return mf;
 						}
-						free(tmp);
 					}
 					fclose(mf);
 				}
 			}
 			rewind(fp);
 		}
+		setvbuf(fp, NULL, _IOFBF, 256 * 1024);
 	}
 	return fp;
 }

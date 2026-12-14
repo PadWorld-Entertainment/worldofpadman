@@ -413,6 +413,10 @@ void SV_SpawnServer(const char *server, qboolean killBots) {
 	char systemInfo[16384];
 	const char *p;
 
+#ifdef __WIIU__
+	extern void WHBLogPrintf(const char *fmt, ...);
+	int t0 = Sys_Milliseconds(), t1;
+#endif
 	// shut down the existing game if it is running
 	SV_ShutdownGameProgs();
 
@@ -516,6 +520,9 @@ void SV_SpawnServer(const char *server, qboolean killBots) {
 	// media configstring setting should be done during
 	// the loading stage, so connected clients don't have
 	// to load during actual gameplay
+#ifdef __WIIU__
+	t1 = Sys_Milliseconds(); WHBLogPrintf("[PROF-LOAD] SV_Spawn(FS+CM): %d ms", t1 - t0);
+#endif
 	sv.state = SS_LOADING;
 
 	// load and spawn all other entities

@@ -13,6 +13,7 @@ static cvar_t	*cl_adsScale;
 static cvar_t	*cl_aimAssist;
 static cvar_t	*cl_aimAssistAngle;
 static cvar_t	*cl_aimAssistStrength;
+static cvar_t	*cl_aimAssistMaxRate;
 static float	turn180Remaining;
 
 // The server opts in through serverinfo; stock servers without the key fall back to "not pure".
@@ -59,7 +60,6 @@ static void CL_Turn180Step( void ) {
 #define ASSIST_RANGE		4096.0f
 #define ASSIST_AIM_Z		8.0f		// aim a little above the origin (chest)
 #define ASSIST_GAIN			8.0f		// strength 1.0 = 8 / second at cone centre
-#define ASSIST_MAX_RATE		60.0f		// never turn faster than this (deg/sec)
 #define ASSIST_STICK_CUT	0.7f		// full stick removes this much assist
 
 static void CL_AimAssistOrigin( const entityState_t *es, vec3_t out ) {
@@ -122,8 +122,8 @@ static void CL_AimAssistUpdate( void ) {
 	if ( strength <= 0.0f || cone <= 0.0f ) {
 		return;
 	}
-	if ( strength > 1.0f ) {
-		strength = 1.0f;
+	if ( strength > 3.0f ) {
+		strength = 3.0f;
 	}
 	if ( cone > 45.0f ) {
 		cone = 45.0f;
@@ -235,7 +235,10 @@ static void CL_AimAssistUpdate( void ) {
 	stepYaw = yawErr * t;
 	stepPitch = pitchErr * t;
 
-	maxStep = ASSIST_MAX_RATE * dt;
+	maxStep = ( cl_aimAssistMaxRate ? cl_aimAssistMaxRate->value : 180.0f );
+	if ( maxStep < 10.0f ) maxStep = 10.0f;
+	if ( maxStep > 1080.0f ) maxStep = 1080.0f;
+	maxStep *= dt;
 	total = sqrt( stepYaw * stepYaw + stepPitch * stepPitch );
 	if ( total > maxStep ) {
 		stepYaw *= maxStep / total;
@@ -257,8 +260,9 @@ void CL_AssistInit(void) {
 	cl_turn180time = Cvar_Get("cl_turn180time", "150", CVAR_ARCHIVE);
 	cl_adsScale = Cvar_Get("cl_adsScale", "0.25", CVAR_ARCHIVE);
 	cl_aimAssist = Cvar_Get("cl_aimAssist", "1", CVAR_ARCHIVE);
-	cl_aimAssistAngle = Cvar_Get("cl_aimAssistAngle", "5", CVAR_ARCHIVE);
-	cl_aimAssistStrength = Cvar_Get("cl_aimAssistStrength", "0.80", CVAR_ARCHIVE);
+	cl_aimAssistAngle = Cvar_Get("cl_aimAssistAngle", "10", CVAR_ARCHIVE);
+	cl_aimAssistStrength = Cvar_Get("cl_aimAssistStrength", "1.0", CVAR_ARCHIVE);
+	cl_aimAssistMaxRate = Cvar_Get("cl_aimAssistMaxRate", "180", CVAR_ARCHIVE);
 }
 
 void CL_AssistShutdown(void) {
