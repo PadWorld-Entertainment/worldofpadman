@@ -6,6 +6,8 @@
 #include <vpad/input.h>
 #include <padscore/kpad.h>
 #include <padscore/wpad.h>
+#include <nsyskbd.h>
+#include <whb/log.h>
 
 #include "qcommon/q_shared.h"
 #include "qcommon/qcommon.h"
@@ -954,6 +956,69 @@ static void OSK_GatherKPAD(oskInput_t *in)
 
 /* ---- Public interface ---- */
 
+static qboolean s_kbdInitialized = qfalse;
+typedef struct { uint8_t hid; qboolean down; uint16_t utf16; } wiiu_kbd_ev_t;
+#define WIIU_KBD_RING_SIZE 64
+static wiiu_kbd_ev_t s_kbdRing[WIIU_KBD_RING_SIZE];
+static volatile uint32_t s_kbdHead = 0, s_kbdTail = 0;
+
+static void WiiU_KbdAttach(KBDAttachEvent *ev) { (void)ev; }
+static void WiiU_KbdDetach(KBDAttachEvent *ev) { (void)ev; }
+static void WiiU_KbdKey(KBDKeyEvent *ev) {
+    uint32_t next;
+    if (!ev) return;
+    next = (s_kbdHead + 1) & (WIIU_KBD_RING_SIZE - 1);
+    if (next == s_kbdTail) return;
+    s_kbdRing[s_kbdHead].hid = ev->hidCode;
+    s_kbdRing[s_kbdHead].down = ev->isPressedDown ? qtrue : qfalse;
+    s_kbdRing[s_kbdHead].utf16 = ev->asUTF16Character;
+    s_kbdHead = next;
+}
+static int WiiU_HidToKey(uint8_t hid) {
+    static const int sym[12] = { '-', '=', '[', ']', '\\', '#', ';', '\'', K_CONSOLE, ',', '.', '/' };
+    if (hid >= 0x04 && hid <= 0x1D) return 'a' + (hid - 0x04);
+    if (hid >= 0x1E && hid <= 0x26) return '1' + (hid - 0x1E);
+    if (hid == 0x27) return '0';
+    if (hid >= 0x2D && hid <= 0x38) return sym[hid - 0x2D];
+    if (hid >= 0x3A && hid <= 0x45) return K_F1 + (hid - 0x3A);
+    switch (hid) {
+        case 0x28: case 0x58: return K_ENTER;
+        case 0x29: return K_ESCAPE;
+        case 0x2A: return K_BACKSPACE;
+        case 0x2B: return K_TAB;
+        case 0x2C: return K_SPACE;
+        case 0x39: return K_CAPSLOCK;
+        case 0x48: return K_PAUSE;
+        case 0x49: case 0x62: return K_INS;
+        case 0x4A: case 0x5F: return K_HOME;
+        case 0x4B: case 0x61: return K_PGUP;
+        case 0x4C: case 0x63: return K_DEL;
+        case 0x4D: case 0x59: return K_END;
+        case 0x4E: case 0x5B: return K_PGDN;
+        case 0x4F: case 0x5E: return K_RIGHTARROW;
+        case 0x50: case 0x5C: return K_LEFTARROW;
+        case 0x51: case 0x5A: return K_DOWNARROW;
+        case 0x52: case 0x60: return K_UPARROW;
+        case 0x5D: return K_KP_5;
+        case 0xE0: case 0xE4: return K_CTRL;
+        case 0xE1: case 0xE5: return K_SHIFT;
+        case 0xE2: case 0xE6: return K_ALT;
+        default: return 0;
+    }
+}
+static void WiiU_KbdPump(void) {
+    while (s_kbdTail != s_kbdHead) {
+        wiiu_kbd_ev_t ev = s_kbdRing[s_kbdTail];
+        int key = WiiU_HidToKey(ev.hid);
+        s_kbdTail = (s_kbdTail + 1) & (WIIU_KBD_RING_SIZE - 1);
+        if (key > 0) Com_QueueEvent(0, SE_KEY, key, ev.down, 0, NULL);
+        if (ev.down) {
+            if (key == K_BACKSPACE) Com_QueueEvent(0, SE_CHAR, 8, 0, 0, NULL);
+            else if (ev.utf16 >= 32 && ev.utf16 <= 126 && key != K_CONSOLE) Com_QueueEvent(0, SE_CHAR, (int)ev.utf16, 0, 0, NULL);
+        }
+    }
+}
+
 void WiiU_Input_Init(void)
 {
     if (input_initialized)
@@ -988,6 +1053,7 @@ void WiiU_Input_Init(void)
     prev_in_menu = qfalse;
     menu_cursor_active = qfalse;
 
+    if (KBDSetup(WiiU_KbdAttach, WiiU_KbdDetach, WiiU_KbdKey) == KDB_ERROR_NONE) { s_kbdInitialized = qtrue; WHBLogPrintf("[KBD] KBDSetup OK"); } else { WHBLogPrintf("[KBD] KBDSetup failed"); }
     input_initialized = qtrue;
 }
 
@@ -999,6 +1065,7 @@ void WiiU_Input_Shutdown(void)
     VPADStopMotor(VPAD_CHAN_0);
     s_rumbleActive = qfalse;
     /* Leaving KPAD/VPAD alive at exit stalls the OS finalizers -- cost a whole freeze investigation. */
+    if (s_kbdInitialized) { KBDTeardown(); s_kbdInitialized = qfalse; }
     KPADShutdown();
     VPADShutdown();
     input_initialized = qfalse;
@@ -1010,6 +1077,7 @@ void WiiU_Input_Frame(void)
         return;
 
     qboolean in_menu = InMenu();
+    WiiU_KbdPump();
 
     /* Release all keys on mode transition to prevent stuck keys */
     if (in_menu != prev_in_menu) {
@@ -1100,10 +1168,15 @@ void IN_Init(void *windowData)
     SetDefaultBind(K_PAD0_RIGHTSTICK_CLICK, "+scores");
     SetDefaultBind(K_PAD0_BACK,             "+scores");       /* Minus */
 #endif
-    SetDefaultBind(K_PAD0_DPAD_UP,          "weapnext");
-    SetDefaultBind(K_PAD0_DPAD_DOWN,        "weapprev");
-    SetDefaultBind(K_PAD0_DPAD_LEFT,        "weapprev");
-    SetDefaultBind(K_PAD0_DPAD_RIGHT,       "weapnext");
+    SetDefaultBind(K_PAD0_DPAD_UP,          "+voiprecord");
+    SetDefaultBind(K_PAD0_DPAD_DOWN,        "wop_music");
+    SetDefaultBind(K_PAD0_DPAD_LEFT,        "ui_help item");
+    SetDefaultBind(K_PAD0_DPAD_RIGHT,       "ui_help gametype");
+    /* Migrate legacy duplicate weapon-cycle DPAD binds in existing wopconfig.cfg */
+    if (!Q_stricmp(Key_GetBinding(K_PAD0_DPAD_UP), "weapnext")) Key_SetBinding(K_PAD0_DPAD_UP, "+voiprecord");
+    if (!Q_stricmp(Key_GetBinding(K_PAD0_DPAD_DOWN), "weapprev")) Key_SetBinding(K_PAD0_DPAD_DOWN, "wop_music");
+    if (!Q_stricmp(Key_GetBinding(K_PAD0_DPAD_LEFT), "weapprev")) Key_SetBinding(K_PAD0_DPAD_LEFT, "ui_help item");
+    if (!Q_stricmp(Key_GetBinding(K_PAD0_DPAD_RIGHT), "weapnext")) Key_SetBinding(K_PAD0_DPAD_RIGHT, "ui_help gametype");
 
     /* Joystick axis cvars set on the command line in wiiu_main.c. */
     Cvar_SetSafe("in_joystick", "1");

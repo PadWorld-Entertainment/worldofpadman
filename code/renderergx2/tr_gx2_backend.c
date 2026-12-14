@@ -843,8 +843,6 @@ static void GX2BE_CopyVertsJob(int workerIndex, int workerCount, void *userData)
 	}
 }
 
-static uint32_t s_profFrames;
-static OSTime s_profLastLog;
 
 void GX2BE_DrawTess(int numIndexes, const unsigned int *indexes)
 {
@@ -1388,6 +1386,7 @@ void GLimp_Shutdown(void)
 }
 
 /* Exit-only teardown, never vid_restart -- skip this and the console just hangs on close. */
+void GLimp_ShutdownFinal(void);
 void GLimp_ShutdownFinal(void)
 {
 	if (!s_inited)
@@ -1497,17 +1496,6 @@ static void GX2BE_DrawDrcMap(const gx2drcmapframe_t *f)
 static void GX2BE_SubmitFrame(void)
 {
 	GX2SwapScanBuffers();
-	s_profFrames++;
-	{
-		OSTime now = OSGetTick();
-		if (!s_profLastLog) s_profLastLog = now;
-		else if (OSTicksToMilliseconds(now - s_profLastLog) >= 3000) {
-			uint32_t f = s_profFrames ? s_profFrames : 1;
-			uint32_t ms = (uint32_t)OSTicksToMilliseconds(now - s_profLastLog);
-			WHBLogPrintf("[FPS] %.1f fps (%.2f ms)", (float)f * 1000.0f / (float)ms, (float)ms / (float)f);
-			s_profFrames = 0; s_profLastLog = now;
-		}
-	}
 	GX2Flush();
 	s_gpuFrameTs = GX2GetLastSubmittedTimeStamp();
 	s_gpuPending = qtrue;

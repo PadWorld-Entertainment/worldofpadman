@@ -667,7 +667,9 @@ static void Upload32(unsigned *data, int width, int height, qboolean mipmap, qbo
 	// scale both axis down equally so we don't have to
 	// deal with a half mip resampling
 	//
+#if defined(WIIU_GX2BE)
 	if (!mipmap && !picmip && !lightMap && r_uiMaxSize && r_uiMaxSize->integer > 0) { while (scaled_width > r_uiMaxSize->integer || scaled_height > r_uiMaxSize->integer) { scaled_width >>= 1; scaled_height >>= 1; } if (scaled_width < 1) scaled_width = 1; if (scaled_height < 1) scaled_height = 1; }
+#endif
 	while (scaled_width > glConfig.maxTextureSize || scaled_height > glConfig.maxTextureSize) {
 		scaled_width >>= 1;
 		scaled_height >>= 1;
@@ -1027,10 +1029,7 @@ Loads any of the supported image types into a canonical
 32 bit format.
 =================
 */
-static void 
-	
-
-	R_LoadImage(const char *name, byte **pic, int *width, int *height) {
+static void R_LoadImage(const char *name, byte **pic, int *width, int *height) {
 	qboolean orgNameFailed = qfalse;
 	int orgLoader = -1;
 	int i;
@@ -1104,9 +1103,11 @@ Returns NULL if it fails, not a default image.
 ==============
 */
 #ifdef __WIIU__
-typedef struct wiiu_pic_cache_s { char name[MAX_QPATH]; int width, height, fmt; uint16_t *p16; struct wiiu_pic_cache_s *next; } wiiu_pic_cache_t;
+#include <zlib.h>
+typedef struct wiiu_pic_cache_s { char name[MAX_QPATH]; int width, height, fmt; uint16_t *p16; struct wiiu_pic_cache_s *next, *fifoPrev, *fifoNext; } wiiu_pic_cache_t;
 #define WIIU_PIC_CACHE_HASH 256
-static wiiu_pic_cache_t *s_picCache[WIIU_PIC_CACHE_HASH];
+#define WIIU_PIC_RAM_LIMIT (64 * 1024 * 1024)
+static wiiu_pic_cache_t *s_picCache[WIIU_PIC_CACHE_HASH], *s_picFifoHead = NULL, *s_picFifoTail = NULL;
 static size_t s_picCacheBytes = 0;
 
 static unsigned int WiiU_PicHash(const char *n) {
@@ -1114,16 +1115,32 @@ static unsigned int WiiU_PicHash(const char *n) {
 	while (*n) { char c = *n++; if (c >= 'A' && c <= 'Z') c += 32; h = ((h << 5) + h) ^ (unsigned char)c; }
 	return h & (WIIU_PIC_CACHE_HASH - 1);
 }
+static void WiiU_PicFifoTouch(wiiu_pic_cache_t *e) {
+	if (e == s_picFifoTail) return;
+	if (e->fifoPrev) e->fifoPrev->fifoNext = e->fifoNext; else s_picFifoHead = e->fifoNext;
+	if (e->fifoNext) e->fifoNext->fifoPrev = e->fifoPrev;
+	e->fifoPrev = s_picFifoTail; e->fifoNext = NULL;
+	if (s_picFifoTail) s_picFifoTail->fifoNext = e; else s_picFifoHead = e;
+	s_picFifoTail = e;
+}
+static void WiiU_PicEvictOldest(void) {
+	wiiu_pic_cache_t *v = s_picFifoHead, **pp; size_t sz;
+	if (!v) return;
+	s_picFifoHead = v->fifoNext;
+	if (s_picFifoHead) s_picFifoHead->fifoPrev = NULL; else s_picFifoTail = NULL;
+	for (pp = &s_picCache[WiiU_PicHash(v->name)]; *pp; pp = &(*pp)->next) if (*pp == v) { *pp = v->next; break; }
+	sz = (size_t)v->width * (size_t)v->height * 2;
+	s_picCacheBytes = (s_picCacheBytes >= sz) ? (s_picCacheBytes - sz) : 0;
+	free(v->p16); free(v);
+}
 static byte *WiiU_PicLookup(const char *n, int *w, int *h) {
 	unsigned int i = WiiU_PicHash(n); wiiu_pic_cache_t *e;
 	for (e = s_picCache[i]; e; e = e->next) if (!Q_stricmp(e->name, n)) {
 		size_t px = (size_t)e->width * e->height, k; byte *cp = ri.Malloc((int)(px * 4));
 		if (!cp) return NULL;
-		if (e->fmt == 1) {
-			for (k = 0; k < px; k++) { uint16_t v = e->p16[k]; cp[k*4]=((v>>11)&31)*255/31; cp[k*4+1]=((v>>5)&63)*255/63; cp[k*4+2]=(v&31)*255/31; cp[k*4+3]=255; }
-		} else {
-			for (k = 0; k < px; k++) { uint16_t v = e->p16[k]; cp[k*4]=((v>>12)&15)*17; cp[k*4+1]=((v>>8)&15)*17; cp[k*4+2]=((v>>4)&15)*17; cp[k*4+3]=(v&15)*17; }
-		}
+		WiiU_PicFifoTouch(e);
+		if (e->fmt == 1) for (k = 0; k < px; k++) { uint16_t v = e->p16[k]; cp[k*4]=((v>>11)&31)*255/31; cp[k*4+1]=((v>>5)&63)*255/63; cp[k*4+2]=(v&31)*255/31; cp[k*4+3]=255; }
+		else for (k = 0; k < px; k++) { uint16_t v = e->p16[k]; cp[k*4]=((v>>12)&15)*17; cp[k*4+1]=((v>>8)&15)*17; cp[k*4+2]=((v>>4)&15)*17; cp[k*4+3]=(v&15)*17; }
 		*w = e->width; *h = e->height; return cp;
 	}
 	return NULL;
@@ -1132,7 +1149,7 @@ static void WiiU_PicStore(const char *n, byte **pic, int *w, int *h, imgFlags_t 
 	int cw = *w, ch = *h, hasA = 0; byte *src = *pic; size_t px, sz, k; unsigned int i; wiiu_pic_cache_t *e;
 	(void)flags;
 	if (!src || cw <= 0 || ch <= 0) return;
-	int maxDim = (!Q_stricmpn(n, "menu/bg/", 8)) ? 1024 : (!Q_stricmpn(n, "env/", 4) ? 512 : 256);
+	int maxDim = (!Q_stricmpn(n, "menu/", 5)) ? 1024 : (!Q_stricmpn(n, "env/", 4) ? 512 : 256);
 	while (cw > maxDim || ch > maxDim) {
 		int nw = cw >> 1, nh = ch >> 1, x, y; byte *dst = (nw > 0 && nh > 0) ? ri.Malloc(nw * nh * 4) : NULL;
 		if (!dst) break;
@@ -1145,22 +1162,23 @@ static void WiiU_PicStore(const char *n, byte **pic, int *w, int *h, imgFlags_t 
 	*pic = src; *w = cw; *h = ch;
 	if (!Q_stricmpn(n, "menu/bg/", 8)) return;
 	px = (size_t)cw * ch; sz = px * 2;
-	if (s_picCacheBytes + sz > 64 * 1024 * 1024) return;
+	if (sz > WIIU_PIC_RAM_LIMIT) return;
+	i = WiiU_PicHash(n);
+	for (e = s_picCache[i]; e; e = e->next) if (!Q_stricmp(e->name, n)) { WiiU_PicFifoTouch(e); return; }
+	while (s_picCacheBytes + sz > WIIU_PIC_RAM_LIMIT && s_picFifoHead) WiiU_PicEvictOldest();
+	if (s_picCacheBytes + sz > WIIU_PIC_RAM_LIMIT) return;
 	for (k = 0; k < px; k++) if (src[k*4+3] != 255) { hasA = 1; break; }
 	e = malloc(sizeof(*e)); if (!e) return; e->p16 = malloc(sz); if (!e->p16) { free(e); return; }
 	if (!hasA) for (k = 0; k < px; k++) e->p16[k] = (uint16_t)(((src[k*4]>>3)<<11)|((src[k*4+1]>>2)<<5)|(src[k*4+2]>>3));
 	else for (k = 0; k < px; k++) e->p16[k] = (uint16_t)(((src[k*4]>>4)<<12)|((src[k*4+1]>>4)<<8)|((src[k*4+2]>>4)<<4)|(src[k*4+3]>>4));
 	Q_strncpyz(e->name, n, MAX_QPATH); e->width = cw; e->height = ch; e->fmt = hasA ? 2 : 1;
-	i = WiiU_PicHash(n); e->next = s_picCache[i]; s_picCache[i] = e; s_picCacheBytes += sz;
+	e->next = s_picCache[i]; s_picCache[i] = e; e->fifoPrev = s_picFifoTail; e->fifoNext = NULL;
+	if (s_picFifoTail) s_picFifoTail->fifoNext = e; else s_picFifoHead = e;
+	s_picFifoTail = e; s_picCacheBytes += sz;
 }
-#define WIIU_SD_MAGIC 0x57504331u /* WPC1 */
-typedef struct wiiu_sd_idx_s {
-	char name[MAX_QPATH];
-	int width, height, fmt;
-	long dataOffset;
-	struct wiiu_sd_idx_s *next;
-} wiiu_sd_idx_t;
-
+#define WIIU_SD_MAGIC 0x57504332u
+#define WIIU_SD_LIMIT (512L * 1024L * 1024L)
+typedef struct wiiu_sd_idx_s { char name[MAX_QPATH]; int width, height, fmt, compSz; long dataOffset; struct wiiu_sd_idx_s *next; } wiiu_sd_idx_t;
 static wiiu_sd_idx_t *s_sdIdx[WIIU_PIC_CACHE_HASH];
 static FILE *s_sdFile = NULL;
 static int s_sdAtEnd = 1;
@@ -1168,134 +1186,75 @@ static char s_sdGameDir[MAX_QPATH];
 
 static void WiiU_SdPackInit(void) {
 	extern void WHBLogPrintf(const char *fmt, ...);
-	char game[MAX_QPATH], path[256];
-	int hdr[2], cnt = 0;
+	char game[MAX_QPATH], path[256]; int hdr[2], cnt = 0;
 	ri.Cvar_VariableStringBuffer("fs_game", game, sizeof(game));
 	if (!game[0]) Q_strncpyz(game, "wop", sizeof(game));
 	if (s_sdFile && !Q_stricmp(s_sdGameDir, game)) return;
-	if (s_sdFile) {
-		int b;
-		fclose(s_sdFile); s_sdFile = NULL;
-		for (b = 0; b < WIIU_PIC_CACHE_HASH; b++) {
-			wiiu_sd_idx_t *e = s_sdIdx[b];
-			while (e) { wiiu_sd_idx_t *nx = e->next; free(e); e = nx; }
-			s_sdIdx[b] = NULL;
-		}
-	}
+	if (s_sdFile) { int b; fclose(s_sdFile); s_sdFile = NULL; for (b = 0; b < WIIU_PIC_CACHE_HASH; b++) { wiiu_sd_idx_t *e = s_sdIdx[b]; while (e) { wiiu_sd_idx_t *nx = e->next; free(e); e = nx; } s_sdIdx[b] = NULL; } }
 	Q_strncpyz(s_sdGameDir, game, sizeof(s_sdGameDir));
 	Com_sprintf(path, sizeof(path), "fs:/vol/external01/wop/%s/texcache.bin", game);
 	s_sdFile = fopen(path, "r+b");
-	if (!s_sdFile) {
+	if (!s_sdFile || fread(hdr, sizeof(int), 2, s_sdFile) != 2 || (unsigned int)hdr[0] != WIIU_SD_MAGIC || hdr[1] != 2) {
+		if (s_sdFile) fclose(s_sdFile);
 		s_sdFile = fopen(path, "w+b");
 		if (!s_sdFile) { WHBLogPrintf("[SD-CACHE] FAILED to open %s", path); return; }
-		hdr[0] = (int)WIIU_SD_MAGIC; hdr[1] = 1;
+		hdr[0] = (int)WIIU_SD_MAGIC; hdr[1] = 2;
 		fwrite(hdr, sizeof(int), 2, s_sdFile); fflush(s_sdFile);
-		WHBLogPrintf("[SD-CACHE] created %s", path);
-		return;
-	}
-	if (fread(hdr, sizeof(int), 2, s_sdFile) != 2 || (unsigned int)hdr[0] != WIIU_SD_MAGIC || hdr[1] != 1) {
-		fclose(s_sdFile);
-		s_sdFile = fopen(path, "w+b");
-		if (!s_sdFile) return;
-		hdr[0] = (int)WIIU_SD_MAGIC; hdr[1] = 1;
-		fwrite(hdr, sizeof(int), 2, s_sdFile); fflush(s_sdFile);
-		WHBLogPrintf("[SD-CACHE] recreated %s", path);
-		return;
+		WHBLogPrintf("[SD-CACHE] created %s (WPC2)", path); return;
 	}
 	for (;;) {
-		char nm[MAX_QPATH]; int meta[3]; size_t packedSz; long pos; wiiu_sd_idx_t *e; unsigned int h;
-		if (fread(nm, 1, MAX_QPATH, s_sdFile) != MAX_QPATH) break;
-		if (fread(meta, sizeof(int), 3, s_sdFile) != 3) break;
-		if (meta[0] <= 0 || meta[1] <= 0 || meta[0] > 2048 || meta[1] > 2048 || (meta[2] != 1 && meta[2] != 2)) break;
-		pos = ftell(s_sdFile);
-		packedSz = (size_t)meta[0] * (size_t)meta[1] * 2;
-		if (fseek(s_sdFile, (long)packedSz, SEEK_CUR) != 0) break;
-		e = (wiiu_sd_idx_t *)malloc(sizeof(*e));
-		if (!e) break;
+		char nm[MAX_QPATH]; int meta[4]; size_t rawSz, diskSz; long pos; wiiu_sd_idx_t *e; unsigned int h;
+		if (fread(nm, 1, MAX_QPATH, s_sdFile) != MAX_QPATH || fread(meta, sizeof(int), 4, s_sdFile) != 4) break;
+		if (meta[0] <= 0 || meta[1] <= 0 || meta[0] > 2048 || meta[1] > 2048 || (meta[2] != 1 && meta[2] != 2) || meta[3] < 0) break;
+		rawSz = (size_t)meta[0] * (size_t)meta[1] * 2; diskSz = (meta[3] > 0) ? (size_t)meta[3] : rawSz; pos = ftell(s_sdFile);
+		if (fseek(s_sdFile, (long)diskSz, SEEK_CUR) != 0) break;
+		e = (wiiu_sd_idx_t *)malloc(sizeof(*e)); if (!e) break;
 		nm[MAX_QPATH - 1] = 0; Q_strncpyz(e->name, nm, MAX_QPATH);
-		e->width = meta[0]; e->height = meta[1]; e->fmt = meta[2]; e->dataOffset = pos;
+		e->width = meta[0]; e->height = meta[1]; e->fmt = meta[2]; e->compSz = meta[3]; e->dataOffset = pos;
 		h = WiiU_PicHash(nm); e->next = s_sdIdx[h]; s_sdIdx[h] = e; cnt++;
 	}
-	s_sdAtEnd = 0;
-	WHBLogPrintf("[SD-CACHE] loaded %s (%d entries)", path, cnt);
+	s_sdAtEnd = 0; WHBLogPrintf("[SD-CACHE] loaded %s (%d entries, WPC2)", path, cnt);
 }
-
 static byte *WiiU_SdPackLoad(const char *n, int *w, int *h) {
-	unsigned int i; wiiu_sd_idx_t *e; size_t px, packedSz; uint16_t *p16; byte *rgba; size_t k;
-	WiiU_SdPackInit();
-	if (!s_sdFile) return NULL;
+	unsigned int i; wiiu_sd_idx_t *e; size_t px, rawSz, k; uint16_t *p16; byte *rgba;
+	WiiU_SdPackInit(); if (!s_sdFile) return NULL;
 	i = WiiU_PicHash(n);
-	for (e = s_sdIdx[i]; e; e = e->next) {
-		if (!Q_stricmp(e->name, n)) {
-			px = (size_t)e->width * (size_t)e->height;
-			packedSz = px * 2;
-			p16 = (uint16_t *)malloc(packedSz);
-			rgba = ri.Malloc((int)(px * 4));
-			if (!p16 || !rgba) { if (p16) free(p16); if (rgba) ri.Free(rgba); return NULL; }
-			s_sdAtEnd = 0;
-			fseek(s_sdFile, e->dataOffset, SEEK_SET);
-			if (fread(p16, 1, packedSz, s_sdFile) != packedSz) {
-				free(p16); ri.Free(rgba); return NULL;
-			}
-			if (e->fmt == 1) {
-				for (k = 0; k < px; k++) {
-					uint16_t v = p16[k];
-					rgba[k*4+0] = (byte)(((v >> 11) & 31) * 255 / 31);
-					rgba[k*4+1] = (byte)(((v >> 5) & 63) * 255 / 63);
-					rgba[k*4+2] = (byte)((v & 31) * 255 / 31);
-					rgba[k*4+3] = 255;
-				}
-			} else {
-				for (k = 0; k < px; k++) {
-					uint16_t v = p16[k];
-					rgba[k*4+0] = (byte)(((v >> 12) & 15) * 17);
-					rgba[k*4+1] = (byte)(((v >> 8) & 15) * 17);
-					rgba[k*4+2] = (byte)(((v >> 4) & 15) * 17);
-					rgba[k*4+3] = (byte)((v & 15) * 17);
-				}
-			}
-			free(p16);
-			*w = e->width; *h = e->height;
-			return rgba;
-		}
+	for (e = s_sdIdx[i]; e; e = e->next) if (!Q_stricmp(e->name, n)) {
+		px = (size_t)e->width * (size_t)e->height; rawSz = px * 2;
+		p16 = (uint16_t *)malloc(rawSz); rgba = ri.Malloc((int)(px * 4));
+		if (!p16 || !rgba) { if (p16) free(p16); if (rgba) ri.Free(rgba); return NULL; }
+		s_sdAtEnd = 0; fseek(s_sdFile, e->dataOffset, SEEK_SET);
+		if (e->compSz > 0) {
+			Bytef *zb = (Bytef *)malloc((size_t)e->compSz); uLongf dl = (uLongf)rawSz;
+			if (!zb || fread(zb, 1, (size_t)e->compSz, s_sdFile) != (size_t)e->compSz || uncompress((Bytef *)p16, &dl, zb, (uLong)e->compSz) != Z_OK || dl != (uLongf)rawSz) { if (zb) free(zb); free(p16); ri.Free(rgba); return NULL; }
+			free(zb);
+		} else if (fread(p16, 1, rawSz, s_sdFile) != rawSz) { free(p16); ri.Free(rgba); return NULL; }
+		if (e->fmt == 1) for (k = 0; k < px; k++) { uint16_t v = p16[k]; rgba[k*4]=((v>>11)&31)*255/31; rgba[k*4+1]=((v>>5)&63)*255/63; rgba[k*4+2]=(v&31)*255/31; rgba[k*4+3]=255; }
+		else for (k = 0; k < px; k++) { uint16_t v = p16[k]; rgba[k*4]=((v>>12)&15)*17; rgba[k*4+1]=((v>>8)&15)*17; rgba[k*4+2]=((v>>4)&15)*17; rgba[k*4+3]=(v&15)*17; }
+		free(p16); *w = e->width; *h = e->height; return rgba;
 	}
 	return NULL;
 }
-
 static void WiiU_SdPackAppend(const char *n, const byte *rgba, int w, int h) {
-	unsigned int i; wiiu_sd_idx_t *e; size_t px, k; uint16_t *p16; int hasAlpha = 0, meta[3]; char nm[MAX_QPATH]; long pos;
-	WiiU_SdPackInit();
-	if (!s_sdFile || !rgba || w <= 0 || h <= 0) return;
+	unsigned int i; wiiu_sd_idx_t *e; size_t px, rawSz, k, outSz; uint16_t *p16; int hasA = 0, meta[4]; char nm[MAX_QPATH]; long pos; Bytef *zb; uLongf zl; const void *op;
+	WiiU_SdPackInit(); if (!s_sdFile || !rgba || w <= 0 || h <= 0) return;
 	i = WiiU_PicHash(n);
 	for (e = s_sdIdx[i]; e; e = e->next) if (!Q_stricmp(e->name, n)) return;
-	px = (size_t)w * (size_t)h;
-	for (k = 0; k < px; k++) if (rgba[k*4+3] != 255) { hasAlpha = 1; break; }
-	p16 = (uint16_t *)malloc(px * 2);
-	if (!p16) return;
-	if (!hasAlpha) {
-		for (k = 0; k < px; k++) {
-			p16[k] = (uint16_t)(((rgba[k*4+0] >> 3) << 11) | ((rgba[k*4+1] >> 2) << 5) | (rgba[k*4+2] >> 3));
-		}
-	} else {
-		for (k = 0; k < px; k++) {
-			p16[k] = (uint16_t)(((rgba[k*4+0] >> 4) << 12) | ((rgba[k*4+1] >> 4) << 8) | ((rgba[k*4+2] >> 4) << 4) | (rgba[k*4+3] >> 4));
-		}
-	}
-	memset(nm, 0, sizeof(nm)); Q_strncpyz(nm, n, MAX_QPATH);
-	meta[0] = w; meta[1] = h; meta[2] = hasAlpha ? 2 : 1;
+	px = (size_t)w * (size_t)h; rawSz = px * 2;
+	for (k = 0; k < px; k++) if (rgba[k*4+3] != 255) { hasA = 1; break; }
+	p16 = (uint16_t *)malloc(rawSz); if (!p16) return;
+	if (!hasA) for (k = 0; k < px; k++) p16[k] = (uint16_t)(((rgba[k*4]>>3)<<11)|((rgba[k*4+1]>>2)<<5)|(rgba[k*4+2]>>3));
+	else for (k = 0; k < px; k++) p16[k] = (uint16_t)(((rgba[k*4]>>4)<<12)|((rgba[k*4+1]>>4)<<8)|((rgba[k*4+2]>>4)<<4)|(rgba[k*4+3]>>4));
 	if (!s_sdAtEnd) { fseek(s_sdFile, 0, SEEK_END); s_sdAtEnd = 1; }
-	if (ftell(s_sdFile) > (160 * 1024 * 1024)) { free(p16); return; }
-	fwrite(nm, 1, MAX_QPATH, s_sdFile);
-	fwrite(meta, sizeof(int), 3, s_sdFile);
-	pos = ftell(s_sdFile);
-	fwrite(p16, 2, px, s_sdFile);
-	free(p16);
+	if (ftell(s_sdFile) > WIIU_SD_LIMIT) { free(p16); return; }
+	zl = compressBound((uLong)rawSz); zb = (Bytef *)malloc((size_t)zl);
+	if (zb && compress2(zb, &zl, (const Bytef *)p16, (uLong)rawSz, 1) == Z_OK && (size_t)zl < rawSz) { op = zb; outSz = (size_t)zl; meta[3] = (int)zl; }
+	else { op = p16; outSz = rawSz; meta[3] = 0; }
+	memset(nm, 0, sizeof(nm)); Q_strncpyz(nm, n, MAX_QPATH); meta[0] = w; meta[1] = h; meta[2] = hasA ? 2 : 1;
+	fwrite(nm, 1, MAX_QPATH, s_sdFile); fwrite(meta, sizeof(int), 4, s_sdFile); pos = ftell(s_sdFile); fwrite(op, 1, outSz, s_sdFile); fflush(s_sdFile);
+	if (zb) free(zb); free(p16);
 	e = (wiiu_sd_idx_t *)malloc(sizeof(*e));
-	if (e) {
-		Q_strncpyz(e->name, nm, MAX_QPATH);
-		e->width = w; e->height = h; e->fmt = meta[2]; e->dataOffset = pos;
-		e->next = s_sdIdx[i]; s_sdIdx[i] = e;
-	}
+	if (e) { Q_strncpyz(e->name, nm, MAX_QPATH); e->width = w; e->height = h; e->fmt = meta[2]; e->compSz = meta[3]; e->dataOffset = pos; e->next = s_sdIdx[i]; s_sdIdx[i] = e; }
 }
 #endif
 
@@ -1345,23 +1304,18 @@ image_t *R_FindImageFile(const char *name, imgType_t type, imgFlags_t flags) {
 	WiiU_Snd_SetPaused(qtrue);
 #endif
 #ifdef __WIIU__
-	static int s_imgHit = 0, s_imgMiss = 0, s_imgLoadMs = 0, s_imgUpMs = 0;
-	int tl0 = Sys_Milliseconds();
 	pic = WiiU_PicLookup(name, &width, &height);
 	if (!pic) {
 		pic = WiiU_SdPackLoad(name, &width, &height);
 		if (pic) WiiU_PicStore(name, &pic, &width, &height, flags);
 	}
-	if (pic) s_imgHit++;
-	else {
-		s_imgMiss++;
+	if (!pic) {
 		R_LoadImage(name, &pic, &width, &height);
 		if (pic) {
 			WiiU_PicStore(name, &pic, &width, &height, flags);
 			WiiU_SdPackAppend(name, pic, width, height);
 		}
 	}
-	s_imgLoadMs += (Sys_Milliseconds() - tl0);
 #else
 	R_LoadImage(name, &pic, &width, &height);
 #endif
@@ -1371,19 +1325,7 @@ image_t *R_FindImageFile(const char *name, imgType_t type, imgFlags_t flags) {
 	if (pic == NULL) {
 		return NULL;
 	}
-
-#ifdef __WIIU__
-	int tu0 = Sys_Milliseconds();
-#endif
 	image = R_CreateImage(name, pic, width, height, type, flags, 0);
-#ifdef __WIIU__
-	s_imgUpMs += (Sys_Milliseconds() - tu0);
-	if (((s_imgHit + s_imgMiss) % 250) == 0) {
-		extern void WHBLogPrintf(const char *fmt, ...);
-		WHBLogPrintf("[PROF-LOAD] Images(cum): hit=%d miss=%d load_ms=%d up_ms=%d cache_mb=%.1f",
-		             s_imgHit, s_imgMiss, s_imgLoadMs, s_imgUpMs, s_picCacheBytes / (1024.0 * 1024.0));
-	}
-#endif
 	ri.Free(pic);
 	return image;
 }
@@ -1668,6 +1610,7 @@ R_DeleteTextures
 #if defined(WIIU_GX2BE)
 extern void WiiU_Snd_SetPaused(qboolean paused);
 #endif
+#if defined(WIIU_GX2BE)
 void R_RealizeLazyImage(image_t *image) {
 	int width, height, glWrapClampMode;
 	byte *pic;
@@ -1701,6 +1644,7 @@ void R_RealizeLazyImage(image_t *image) {
 	ri.Free(pic);
 }
 
+#endif
 void R_DeleteTextures(void) {
 	int i;
 
