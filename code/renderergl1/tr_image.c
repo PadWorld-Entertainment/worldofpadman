@@ -1305,23 +1305,18 @@ image_t *R_FindImageFile(const char *name, imgType_t type, imgFlags_t flags) {
 	WiiU_Snd_SetPaused(qtrue);
 #endif
 #ifdef __WIIU__
-	static int s_imgHit = 0, s_imgMiss = 0, s_imgLoadMs = 0, s_imgUpMs = 0;
-	int tl0 = Sys_Milliseconds();
 	pic = WiiU_PicLookup(name, &width, &height);
 	if (!pic) {
 		pic = WiiU_SdPackLoad(name, &width, &height);
 		if (pic) WiiU_PicStore(name, &pic, &width, &height, flags);
 	}
-	if (pic) s_imgHit++;
-	else {
-		s_imgMiss++;
+	if (!pic) {
 		R_LoadImage(name, &pic, &width, &height);
 		if (pic) {
 			WiiU_PicStore(name, &pic, &width, &height, flags);
 			WiiU_SdPackAppend(name, pic, width, height);
 		}
 	}
-	s_imgLoadMs += (Sys_Milliseconds() - tl0);
 #else
 	R_LoadImage(name, &pic, &width, &height);
 #endif
@@ -1331,19 +1326,7 @@ image_t *R_FindImageFile(const char *name, imgType_t type, imgFlags_t flags) {
 	if (pic == NULL) {
 		return NULL;
 	}
-
-#ifdef __WIIU__
-	int tu0 = Sys_Milliseconds();
-#endif
 	image = R_CreateImage(name, pic, width, height, type, flags, 0);
-#ifdef __WIIU__
-	s_imgUpMs += (Sys_Milliseconds() - tu0);
-	if (((s_imgHit + s_imgMiss) % 250) == 0) {
-		extern void WHBLogPrintf(const char *fmt, ...);
-		WHBLogPrintf("[PROF-LOAD] Images(cum): hit=%d miss=%d load_ms=%d up_ms=%d cache_mb=%.1f",
-		             s_imgHit, s_imgMiss, s_imgLoadMs, s_imgUpMs, s_picCacheBytes / (1024.0 * 1024.0));
-	}
-#endif
 	ri.Free(pic);
 	return image;
 }
