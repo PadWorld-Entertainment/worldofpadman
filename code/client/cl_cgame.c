@@ -783,6 +783,10 @@ void CL_InitCGame(void) {
 
 	t2 = Sys_Milliseconds();
 
+#ifdef __WIIU__
+	extern void WHBLogPrintf(const char *fmt, ...);
+	WHBLogPrintf("[PROF-LOAD] CL_InitCGame(CG_INIT): %d ms", t2 - t1);
+#endif
 	Com_Printf("CL_InitCGame: %5.2f seconds\n", (t2 - t1) / 1000.0);
 
 	// have the renderer touch all its images, so they are present

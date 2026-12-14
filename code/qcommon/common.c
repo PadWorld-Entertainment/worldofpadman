@@ -2491,7 +2491,14 @@ void Com_Init(char *commandLine) {
 	com_basegame = Cvar_Get("com_basegame", BASEGAME, CVAR_INIT);
 	com_homepath = Cvar_Get("com_homepath", "", CVAR_INIT | CVAR_PROTECTED);
 
+#ifdef __WIIU__
+	extern void WHBLogPrintf(const char *fmt, ...);
+	int t0 = Sys_Milliseconds(), t1;
+#endif
 	FS_InitFilesystem();
+#ifdef __WIIU__
+	t1 = Sys_Milliseconds(); WHBLogPrintf("[PROF-LOAD] FS_Init: %d ms", t1 - t0); t0 = t1;
+#endif
 
 	Com_InitJournaling();
 
@@ -2607,10 +2614,16 @@ void Com_Init(char *commandLine) {
 		}
 	}
 
+#ifdef __WIIU__
+	t1 = Sys_Milliseconds(); WHBLogPrintf("[PROF-LOAD] Sys+CL_Init: %d ms", t1 - t0); t0 = t1;
+#endif
 	// start in full screen ui mode
 	Cvar_Set("r_uiFullScreen", "1");
 
 	CL_StartHunkUsers(qfalse);
+#ifdef __WIIU__
+	t1 = Sys_Milliseconds(); WHBLogPrintf("[PROF-LOAD] StartHunkUsers(UI): %d ms", t1 - t0);
+#endif
 
 	// make sure single player is off by default
 	Cvar_Set("ui_singlePlayerActive", "0");
