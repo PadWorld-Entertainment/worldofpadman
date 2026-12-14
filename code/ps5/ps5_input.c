@@ -87,8 +87,13 @@ static cvar_t *stick_move_curve;
 static cvar_t *stick_look_deadzone;
 static cvar_t *stick_look_curve;
 static cvar_t *stick_menu_speed;
+static cvar_t *in_ps5Mouse;
+static cvar_t *in_ps5MouseSpeed;
+static cvar_t *in_ps5Keyboard;
 
 static qboolean in_open;
+static qboolean in_mouse_open;
+static qboolean in_keyboard_open;
 static qboolean prev_in_menu;
 static uint32_t prev_held;
 static int prev_axis[MAX_JOYSTICK_AXIS];
@@ -292,6 +297,171 @@ static void R3TapOrHold( uint32_t *trigger, uint32_t *release, uint32_t hold )
 	*release &= ~PAD_R3;
 }
 
+#define KEY_REPEAT_DELAY 400
+#define KEY_REPEAT_EVERY 33
+
+static int in_kbd_down[256];
+static int in_repeat_usage;
+static int in_repeat_time;
+static qboolean in_caps_lock;
+static qboolean mouse_btn_held[5];
+static float mouse_rem_x;
+static float mouse_rem_y;
+
+static int PS5_KeyOfUsage( int usage )
+{
+	static const short keys[] = {
+		K_ENTER, K_ESCAPE, K_BACKSPACE, K_TAB, K_SPACE, '-', '=', '[', ']', '\\', '#', ';', '\'', K_CONSOLE, ',', '.', '/',
+		K_CAPSLOCK, K_F1, K_F2, K_F3, K_F4, K_F5, K_F6, K_F7, K_F8, K_F9, K_F10, K_F11, K_F12,
+		K_PRINT, K_SCROLLOCK, K_PAUSE, K_INS, K_HOME, K_PGUP, K_DEL, K_END, K_PGDN,
+		K_RIGHTARROW, K_LEFTARROW, K_DOWNARROW, K_UPARROW,
+		K_KP_NUMLOCK, K_KP_SLASH, K_KP_STAR, K_KP_MINUS, K_KP_PLUS, K_KP_ENTER,
+		K_KP_END, K_KP_DOWNARROW, K_KP_PGDN, K_KP_LEFTARROW, K_KP_5, K_KP_RIGHTARROW,
+		K_KP_HOME, K_KP_UPARROW, K_KP_PGUP, K_KP_INS, K_KP_DEL, '\\', K_MENU, 0, K_KP_EQUALS,
+	};
+	if ( usage >= 0x04 && usage <= 0x1d )
+		return 'a' + usage - 0x04;
+	if ( usage >= 0x1e && usage <= 0x27 )
+		return "1234567890"[usage - 0x1e];
+	if ( usage >= 0x28 && usage < 0x28 + (int)ARRAY_LEN( keys ) )
+		return keys[usage - 0x28];
+	return 0;
+}
+
+static int PS5_CharOfUsage( int usage, int modifiers )
+{
+	static const char plain[] = "1234567890\r\0\0\0 -=[]\\#;'\0,./";
+	static const char shifted[] = "!@#$%^&*()\r\0\0\0 _+{}|~:\"\0<>?";
+	static const char keypad[] = "/*-+\r1234567890.";
+	const qboolean shift = ( modifiers & ( KEYBOARD_LEFT_SHIFT | KEYBOARD_RIGHT_SHIFT ) ) != 0;
+	const qboolean ctrl = ( modifiers & ( KEYBOARD_LEFT_CTRL | KEYBOARD_RIGHT_CTRL ) ) != 0;
+
+	if ( usage >= 0x04 && usage <= 0x1d ) {
+		if ( ctrl )
+			return usage - 0x04 + 1;
+		return ( shift != in_caps_lock ? 'A' : 'a' ) + usage - 0x04;
+	}
+	if ( ctrl )
+		return 0;
+	if ( usage == 0x2a )
+		return 'h' - 'a' + 1;
+	if ( usage >= 0x1e && usage <= 0x38 )
+		return ( shift ? shifted : plain )[usage - 0x1e];
+	if ( usage >= 0x54 && usage <= 0x63 )
+		return keypad[usage - 0x54];
+	if ( usage == 0x64 )
+		return shift ? '|' : '\\';
+	return 0;
+}
+
+static void PS5_KeyboardRelease( void )
+{
+	int i;
+	for ( i = 0; i < (int)ARRAY_LEN( in_kbd_down ); i++ ) {
+		if ( in_kbd_down[i] ) {
+			Com_QueueEvent( 0, SE_KEY, in_kbd_down[i], qfalse, 0, NULL );
+			in_kbd_down[i] = 0;
+		}
+	}
+	in_repeat_usage = 0;
+}
+
+static void PS5_PollMouse( void )
+{
+	static const uint32_t btns[] = { MOUSE_LEFT, MOUSE_RIGHT, MOUSE_MIDDLE, MOUSE_BUTTON4, MOUSE_BUTTON5 };
+	struct mouse m;
+	int i, dx, dy, key;
+	float speed;
+
+	if ( !in_mouse_open )
+		return;
+	mouse_poll( &m );
+	if ( in_ps5Mouse && !in_ps5Mouse->integer )
+		memset( &m, 0, sizeof( m ) );
+
+	for ( i = 0; i < (int)ARRAY_LEN( btns ); i++ ) {
+		qboolean down = ( m.buttons & btns[i] ) != 0;
+		if ( down != mouse_btn_held[i] ) {
+			mouse_btn_held[i] = down;
+			if ( down )
+				menu_cursor_active = qtrue;
+			Com_QueueEvent( 0, SE_KEY, K_MOUSE1 + i, down, 0, NULL );
+		}
+	}
+
+	speed = ( in_ps5MouseSpeed && in_ps5MouseSpeed->value > 0.0f ) ? in_ps5MouseSpeed->value : 1.0f;
+	mouse_rem_x += (float)m.dx * speed;
+	mouse_rem_y += (float)m.dy * speed;
+	dx = (int)mouse_rem_x;
+	dy = (int)mouse_rem_y;
+	mouse_rem_x -= (float)dx;
+	mouse_rem_y -= (float)dy;
+	if ( dx || dy ) {
+		menu_cursor_active = qtrue;
+		Com_QueueEvent( 0, SE_MOUSE, dx, dy, 0, NULL );
+	}
+
+	key = m.wheel > 0 ? K_MWHEELUP : K_MWHEELDOWN;
+	for ( i = abs( m.wheel ); i > 0; i-- ) {
+		Com_QueueEvent( 0, SE_KEY, key, qtrue, 0, NULL );
+		Com_QueueEvent( 0, SE_KEY, key, qfalse, 0, NULL );
+	}
+}
+
+static void PS5_PollKeyboard( void )
+{
+	struct keyboard kb;
+	const int now = Com_Milliseconds();
+	int i, usage, key, ch;
+	qboolean active;
+
+	if ( !in_keyboard_open )
+		return;
+	active = keyboard_poll( &kb ) && ( !in_ps5Keyboard || in_ps5Keyboard->integer );
+	if ( !active ) {
+		memset( &kb, 0, sizeof( kb ) );
+		PS5_KeyboardRelease();
+	}
+
+	InjectKey( K_CTRL,  ( kb.modifiers & ( KEYBOARD_LEFT_CTRL | KEYBOARD_RIGHT_CTRL ) ) != 0 );
+	InjectKey( K_SHIFT, ( kb.modifiers & ( KEYBOARD_LEFT_SHIFT | KEYBOARD_RIGHT_SHIFT ) ) != 0 );
+	InjectKey( K_ALT,   ( kb.modifiers & ( KEYBOARD_LEFT_ALT | KEYBOARD_RIGHT_ALT ) ) != 0 );
+	InjectKey( K_SUPER, ( kb.modifiers & ( KEYBOARD_LEFT_GUI | KEYBOARD_RIGHT_GUI ) ) != 0 );
+
+	for ( i = 0; i < kb.event_count; i++ ) {
+		usage = kb.events[i].usage;
+		if ( !kb.events[i].down ) {
+			if ( in_kbd_down[usage] ) {
+				Com_QueueEvent( 0, SE_KEY, in_kbd_down[usage], qfalse, 0, NULL );
+				in_kbd_down[usage] = 0;
+			}
+			if ( in_repeat_usage == usage )
+				in_repeat_usage = 0;
+			continue;
+		}
+		key = PS5_KeyOfUsage( usage );
+		if ( !key || in_kbd_down[usage] )
+			continue;
+		in_kbd_down[usage] = key;
+		if ( key == K_CAPSLOCK )
+			in_caps_lock = !in_caps_lock;
+		Com_QueueEvent( 0, SE_KEY, key, qtrue, 0, NULL );
+		ch = ( key == K_CONSOLE ) ? 0 : PS5_CharOfUsage( usage, kb.modifiers );
+		if ( ch )
+			Com_QueueEvent( 0, SE_CHAR, ch, 0, 0, NULL );
+		in_repeat_usage = usage;
+		in_repeat_time = now + KEY_REPEAT_DELAY;
+	}
+
+	if ( in_repeat_usage && in_kbd_down[in_repeat_usage] && now >= in_repeat_time ) {
+		in_repeat_time = now + KEY_REPEAT_EVERY;
+		Com_QueueEvent( 0, SE_KEY, in_kbd_down[in_repeat_usage], qtrue, 0, NULL );
+		ch = ( in_kbd_down[in_repeat_usage] == K_CONSOLE ) ? 0 : PS5_CharOfUsage( in_repeat_usage, kb.modifiers );
+		if ( ch )
+			Com_QueueEvent( 0, SE_CHAR, ch, 0, 0, NULL );
+	}
+}
+
 void IN_Init( void *windowData )
 {
 	(void)windowData;
@@ -301,6 +471,9 @@ void IN_Init( void *windowData )
 	stick_look_deadzone = Cvar_Get( "stick_look_deadzone", "0.15", CVAR_ARCHIVE );
 	stick_look_curve    = Cvar_Get( "stick_look_curve",    "1.0",  CVAR_ARCHIVE );
 	stick_menu_speed    = Cvar_Get( "stick_menu_speed",    "6.0",  CVAR_ARCHIVE );
+	in_ps5Mouse         = Cvar_Get( "in_ps5Mouse",         "1",    CVAR_ARCHIVE );
+	in_ps5MouseSpeed    = Cvar_Get( "in_ps5MouseSpeed",    "1.0",  CVAR_ARCHIVE );
+	in_ps5Keyboard      = Cvar_Get( "in_ps5Keyboard",      "1",    CVAR_ARCHIVE );
 
 	Cvar_SetSafe( "in_joystick", "1" );
 	Cvar_SetSafe( "in_joystickUseAnalog", "1" );
@@ -344,6 +517,14 @@ void IN_Init( void *windowData )
 		in_open = pad_open() ? qtrue : qfalse;
 		Com_Printf( "PS5 pad: %s\n", in_open ? "open" : "none" );
 	}
+	if ( !in_mouse_open ) {
+		in_mouse_open = mouse_open() ? qtrue : qfalse;
+		Com_Printf( "PS5 mouse: %s\n", in_mouse_open ? "open" : "none" );
+	}
+	if ( !in_keyboard_open ) {
+		in_keyboard_open = keyboard_open() ? qtrue : qfalse;
+		Com_Printf( "PS5 keyboard: %s\n", in_keyboard_open ? "open" : "none" );
+	}
 	if ( in_open ) {
 		int mode = (int)Cvar_VariableValue( "cl_aimAssist" );
 		if ( mode > 0 )
@@ -359,6 +540,9 @@ void IN_Frame( void )
 	uint32_t held, triggered, released;
 	int catcher, i;
 	qboolean in_menu;
+
+	PS5_PollMouse();
+	PS5_PollKeyboard();
 
 	if ( !in_open )
 		return;
@@ -475,6 +659,8 @@ void IN_Frame( void )
 
 void IN_Shutdown( void )
 {
+	PS5_KeyboardRelease();
+	memset( mouse_btn_held, 0, sizeof( mouse_btn_held ) );
 	if ( in_open ) {
 		pad_vibrate( 0.0f, 0.0f );
 		pad_player_reset_light_bar( 0 );
