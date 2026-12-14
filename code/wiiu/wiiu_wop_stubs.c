@@ -30,6 +30,12 @@ fileHandle_t FS_FOpenFileWrite_HomeState(const char *filename) {
 /* Sound info / master gain stubs */
 void SNDDMA_SoundInfo(void) {}
 void SNDDMA_MasterGain(float val) { (void)val; }
+#ifdef USE_VOIP
+void SNDDMA_StartCapture(void) {}
+int SNDDMA_AvailableCaptureSamples(void) { return 0; }
+void SNDDMA_Capture(int samples, byte *data) { (void)samples; (void)data; }
+void SNDDMA_StopCapture(void) {}
+#endif
 
 /* Console / UI small & big string helpers expected by con_wiiu.c */
 void SCR_DrawSmallChar(int x, int y, int ch) {
