@@ -17,6 +17,8 @@ theora:
  * theora doxygen docs (1.0beta1)
 */
 
+#include "client.h"
+
 #if defined(USE_CODEC_VORBIS) && (defined(USE_CIN_XVID) || defined(USE_CIN_THEORA))
 
 #include <ogg/ogg.h>
@@ -29,7 +31,6 @@ theora:
 #include <theora/theora.h>
 #endif
 
-#include "client.h"
 #include "snd_local.h"
 
 #define OGG_BUFFER_SIZE 8 * 1024

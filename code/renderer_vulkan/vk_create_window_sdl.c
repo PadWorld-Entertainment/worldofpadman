@@ -23,12 +23,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // the window surface needs to be createdd right after the instance creation
 // because it can actually influence the physical device selection
 
-#include "vkimpl.h"
-#include "vk_instance.h"
-
+#include "tr_local.h"
 #include "tr_config.h"
 #include "tr_icon.h"
-#include "tr_cvar.h"
+#include "vk_platform_sdl.h"
 
 #ifdef USE_LOCAL_HEADERS
 #include "SDL.h"
@@ -42,6 +40,10 @@ static SDL_Window *window_sdl = NULL;
 
 // TODO: multi display support
 static cvar_t *r_displayIndex;
+static cvar_t *r_fullscreen;
+static cvar_t *r_noborder;
+static cvar_t *r_allowResize;
+static PFN_vkGetInstanceProcAddr getInstanceProcAddr;
 
 static void VKimp_DetectAvailableModes(void) {
 	int i, j;
@@ -163,8 +165,11 @@ static int VKimp_SetMode(int mode, qboolean fullscreen) {
 		flags |= SDL_WINDOW_FULLSCREEN;
 #endif
 		flags |= SDL_WINDOW_BORDERLESS;
+	} else if (r_noborder->integer) {
+		flags |= SDL_WINDOW_BORDERLESS;
 	}
 
+	glConfig.displayAspect = (float)desktopMode.w / (float)desktopMode.h;
 	R_SetWinMode(mode, desktopMode.w, desktopMode.h, desktopMode.refresh_rate);
 
 	if (window_sdl != NULL) {
@@ -174,12 +179,17 @@ static int VKimp_SetMode(int mode, qboolean fullscreen) {
 		ri.Printf(PRINT_ALL, "Existing window being destroyed\n");
 	}
 
-	R_GetWinResolution(&width, &height);
+	width = glConfig.vidWidth;
+	height = glConfig.vidHeight;
 
 	window_sdl =
 		SDL_CreateWindow(CLIENT_WINDOW_TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, flags);
 
 	if (window_sdl) {
+		SDL_Vulkan_GetDrawableSize(window_sdl, &glConfig.vidWidth, &glConfig.vidHeight);
+		if (glConfig.vidHeight > 0 && mode != -1) {
+			glConfig.windowAspect = (float)glConfig.vidWidth / (float)glConfig.vidHeight;
+		}
 		VKimp_DetectAvailableModes();
 		return 0;
 	}
@@ -191,25 +201,34 @@ static int VKimp_SetMode(int mode, qboolean fullscreen) {
 /*
  * This routine is responsible for initializing the OS specific portions of Vulkan
  */
-void vk_createWindow(void) {
+void VKimp_Init(void) {
 	SDL_version v;
 	SDL_version *sdl_version = &v;
 	SDL_Surface *icon;
 
 	ri.Printf(PRINT_ALL, "\n...Creating window (using SDL2)...\n");
 	SDL_GetVersion(&v);
+	R_InitDisplayResolution();
+	r_fullscreen = ri.Cvar_Get("r_fullscreen", "1", CVAR_ARCHIVE | CVAR_LATCH);
+	r_noborder = ri.Cvar_Get("r_noborder", "0", CVAR_ARCHIVE | CVAR_LATCH);
+	r_allowResize = ri.Cvar_Get("r_allowResize", "0", CVAR_ARCHIVE | CVAR_LATCH);
+	ri.Cvar_Get("r_availableModes", "", CVAR_ROM);
+	ri.Cvar_Get("r_swapInterval", "0", CVAR_ARCHIVE | CVAR_LATCH);
+	glConfig.colorBits = 32;
+	glConfig.depthBits = 24;
+	glConfig.stencilBits = 8;
 
 	ri.Printf(PRINT_ALL, " Found SDL version %i.%i.%i\n", sdl_version->major, sdl_version->minor, sdl_version->patch);
 
 	r_displayIndex = ri.Cvar_Get("r_displayIndex", "0", CVAR_ARCHIVE | CVAR_LATCH);
 
 	icon = SDL_CreateRGBSurfaceFrom((void *)CLIENT_WINDOW_ICON.pixel_data, CLIENT_WINDOW_ICON.width,
-												 CLIENT_WINDOW_ICON.height, CLIENT_WINDOW_ICON.bytes_per_pixel * 8,
-												 CLIENT_WINDOW_ICON.bytes_per_pixel * CLIENT_WINDOW_ICON.width,
+									CLIENT_WINDOW_ICON.height, CLIENT_WINDOW_ICON.bytes_per_pixel * 8,
+									CLIENT_WINDOW_ICON.bytes_per_pixel * CLIENT_WINDOW_ICON.width,
 #ifdef Q3_LITTLE_ENDIAN
-												 0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000
+									0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000
 #else
-												 0xFF000000, 0x00FF0000, 0x0000FF00, 0x000000FF
+									0xFF000000, 0x00FF0000, 0x0000FF00, 0x000000FF
 #endif
 	);
 
@@ -253,6 +272,11 @@ void vk_createWindow(void) {
 	}
 
 success:
+	glConfig.isFullscreen = (SDL_GetWindowFlags(window_sdl) & SDL_WINDOW_FULLSCREEN) != 0;
+	getInstanceProcAddr = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
+	if (!getInstanceProcAddr) {
+		ri.Error(ERR_FATAL, "SDL_Vulkan_GetVkGetInstanceProcAddr: %s", SDL_GetError());
+	}
 
 	SDL_SetWindowIcon(window_sdl, icon);
 
@@ -262,95 +286,30 @@ success:
 	ri.IN_Init(window_sdl);
 }
 
-void vk_getInstanceProcAddrImpl(void) {
-	int code = SDL_Vulkan_LoadLibrary(NULL);
-	ri.Printf(PRINT_ALL, " *** Vulkan Initialization ***\n");
-	if (code) {
-		ri.Error(ERR_FATAL, "Failed to load Vulkan library (code %d): %s", code, SDL_GetError());
-	}
-	// Create the window
-
-	qvkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
-	if (qvkGetInstanceProcAddr == NULL) {
-		ri.Error(ERR_FATAL, "Failed to find entrypoint vkGetInstanceProcAddr");
-	}
-
-	ri.Printf(PRINT_ALL, " Get instance proc address. (using SDL2)\n");
+PFN_vkVoidFunction VKimp_GetInstanceProcAddr(VkInstance instance, const char *name) {
+	return getInstanceProcAddr(instance, name);
 }
 
-void vk_destroyWindow(void) {
-	ri.Printf(PRINT_ALL, " Destroy Window Subsystem.\n");
-
-	ri.IN_Shutdown();
-	SDL_QuitSubSystem(SDL_INIT_VIDEO);
-
-	SDL_DestroyWindow(window_sdl);
-	window_sdl = NULL;
+void VKimp_Shutdown(void) {
+	if (window_sdl) {
+		ri.IN_Shutdown();
+		SDL_DestroyWindow(window_sdl);
+		window_sdl = NULL;
+		SDL_QuitSubSystem(SDL_INIT_VIDEO);
+	}
+	getInstanceProcAddr = NULL;
 }
 
-void vk_createSurfaceImpl(void) {
-	ri.Printf(PRINT_ALL, " Create Surface: vk.surface.\n");
-
-	if (!SDL_Vulkan_CreateSurface(window_sdl, vk.instance, &vk.surface)) {
-		vk.surface = VK_NULL_HANDLE;
-		ri.Error(ERR_FATAL, "SDL_Vulkan_CreateSurface(): %s", SDL_GetError());
-	}
+qboolean VKimp_CreateSurface(VkInstance instance, VkSurfaceKHR *surface) {
+	return SDL_Vulkan_CreateSurface(window_sdl, instance, surface) ? qtrue : qfalse;
 }
 
-/*
-===============
-Minimize the game so that user is back at the desktop
-===============
-*/
-void vk_minimizeWindow(void) {
-	VkBool32 toggleWorked = 1;
-	VkBool32 isWinFullscreen = (SDL_GetWindowFlags(window_sdl) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP));
+qboolean VKimp_IsMinimized(void) {
+	return !window_sdl || (SDL_GetWindowFlags(window_sdl) & SDL_WINDOW_MINIMIZED);
+}
 
-	ri.Printf(PRINT_ALL, " Minimizing Window (SDL).\n");
-
-	if (isWinFullscreen) {
-		toggleWorked = (SDL_SetWindowFullscreen(window_sdl, 0) >= 0);
-	}
-
-	// SDL_WM_ToggleFullScreen didn't work, so do it the slow way
-	if (toggleWorked) {
-		// ri.IN_Shutdown( );
+void VKimp_Minimize(void) {
+	if (window_sdl) {
 		SDL_MinimizeWindow(window_sdl);
-		// SDL_HideWindow( window_sdl );
-	} else {
-		ri.Printf(PRINT_ALL, " SDL_SetWindowFullscreen didn't work, so do it the slow way \n");
-
-		ri.Cmd_ExecuteText(EXEC_APPEND, "vid_restart\n");
 	}
 }
-
-/*
-	if (r_fullscreen->modified) {
-		qboolean needToToggle;
-		qboolean sdlToggled = qfalse;
-
-		// Find out the current state
-		int fullscreen = !!(SDL_GetWindowFlags(window_sdl) & SDL_WINDOW_FULLSCREEN);
-
-		if (r_fullscreen->integer && ri.Cvar_VariableIntegerValue("in_nograb")) {
-			ri.Printf(PRINT_ALL, "Fullscreen not allowed with in_nograb 1\n");
-			ri.Cvar_Set("r_fullscreen", "0");
-			r_fullscreen->modified = qfalse;
-		}
-
-		// Is the state we want different from the current state?
-		needToToggle = !!r_fullscreen->integer != fullscreen;
-
-		if (needToToggle) {
-			sdlToggled = SDL_SetWindowFullscreen(window_sdl, r_fullscreen->integer) >= 0;
-
-			// SDL_WM_ToggleFullScreen didn't work, so do it the slow way
-			if (!sdlToggled)
-				ri.Cmd_ExecuteText(EXEC_APPEND, "vid_restart\n");
-
-			ri.IN_Restart();
-		}
-
-		r_fullscreen->modified = qfalse;
-	}
-*/

@@ -1,8 +1,4 @@
-#include "ref_import.h"
-#include "../qcommon/q_shared.h"
-#include "../renderercommon/tr_public.h"
-
-extern refexport_t *R_Export(void);
+#include "tr_common.h"
 
 refimport_t ri;
 
@@ -57,25 +53,3 @@ void QDECL Com_Error(int level, const char *error, ...) {
 }
 
 #endif
-
-char *R_SkipPath(char *pathname) {
-	char *last = pathname;
-	while (*pathname) {
-		if (*pathname == '/')
-			last = pathname + 1;
-		pathname++;
-	}
-	return last;
-}
-
-void R_StripExtension(const char *in, char *out, int destsize) {
-	const char *dot = strrchr(in, '.'), *slash;
-
-	if (dot && (!(slash = strrchr(in, '/')) || slash < dot))
-		destsize = (destsize < dot - in + 1 ? destsize : dot - in + 1);
-
-	if (in == out && destsize > 1)
-		out[destsize - 1] = '\0';
-	else
-		Q_strncpyz(out, in, destsize);
-}

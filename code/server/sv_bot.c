@@ -253,7 +253,7 @@ BotImport_BSPEntityData
 ==================
 */
 static char *BotImport_BSPEntityData(void) {
-	return CM_EntityString();
+	return SV_EntityString();
 }
 
 /*

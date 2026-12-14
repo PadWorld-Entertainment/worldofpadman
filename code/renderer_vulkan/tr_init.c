@@ -15,56 +15,1563 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
-along with Foobar; if not, write to the Free Software
+along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 // tr_init.c -- functions that are not called every frame
 
-#include "tr_cvar.h"
-#include "tr_globals.h"
 #include "tr_local.h"
-#include "tr_model.h"
-#include "render_export.h"
-
-#include "vk_init.h"
-
-#include "vk_image.h"
-#include "vk_pipelines.h"
-#include "vk_screenshot.h"
-#include "vk_shade_geometry.h"
-
 #include "tr_config.h"
-#include "ref_import.h"
-#include "tr_backend.h"
-#include "tr_fog.h"
+#include "vk_platform_sdl.h"
 
-static void R_Init(void) {
+glconfig_t glConfig;
+
+qboolean textureFilterAnisotropic;
+int maxAnisotropy;
+int gl_version;
+int gl_clamp_mode; // GL_CLAMP or GL_CLAMP_TO_EGGE
+
+glstate_t glState;
+
+glstatic_t gls;
+
+static void VkInfo_f(void);
+static void GfxInfo(void);
+static void VarInfo(void);
+static void GL_SetDefaultState(void);
+
+cvar_t *r_flareSize;
+cvar_t *r_flareFade;
+cvar_t *r_flareCoeff;
+
+cvar_t *r_railWidth;
+cvar_t *r_railCoreWidth;
+cvar_t *r_railSegmentLength;
+
+cvar_t *r_detailTextures;
+
+cvar_t *r_znear;
+cvar_t *r_zproj;
+cvar_t *r_stereoSeparation;
+
+cvar_t *r_skipBackEnd;
+
+cvar_t *r_anaglyphMode;
+
+cvar_t *r_greyscale;
+cvar_t *r_dither;
+cvar_t *r_presentBits;
+
+static cvar_t *r_ignorehwgamma;
+
+cvar_t *r_teleporterFlash;
+
+cvar_t *r_fastsky;
+cvar_t *r_neatsky;
+cvar_t *r_drawSun;
+cvar_t *r_dynamiclight;
+cvar_t *r_mergeLightmaps;
+#ifdef USE_PMLIGHT
+cvar_t *r_dlightMode;
+cvar_t *r_dlightScale;
+cvar_t *r_dlightIntensity;
+#endif
+cvar_t *r_dlightSaturation;
+cvar_t *r_device;
+#ifdef USE_VBO
+cvar_t *r_vbo;
+#endif
+cvar_t *r_fbo;
+cvar_t *r_hdr;
+cvar_t *r_bloom;
+cvar_t *r_bloom_threshold;
+cvar_t *r_bloom_intensity;
+cvar_t *r_bloom_threshold_mode;
+cvar_t *r_bloom_modulate;
+cvar_t *r_renderWidth;
+cvar_t *r_renderHeight;
+cvar_t *r_renderScale;
+cvar_t *r_ext_supersample;
+cvar_t *r_ext_framebuffer_multisample;
+cvar_t *r_baseNormalX;
+cvar_t *r_baseNormalY;
+cvar_t *r_baseParallax;
+cvar_t *r_baseSpecular;
+cvar_t *r_baseGloss;
+cvar_t *r_parallaxMapping;
+cvar_t *r_parallaxMapOffset;
+cvar_t *r_parallaxMapShadows;
+cvar_t *r_normalMapping;
+cvar_t *r_specularMapping;
+cvar_t *r_deluxeMapping;
+cvar_t *r_deluxeSpecular;
+cvar_t *r_glossType;
+cvar_t *r_floatLightmap;
+cvar_t *r_genNormalMaps;
+cvar_t *r_imageUpsample;
+cvar_t *r_imageUpsampleMaxSize;
+cvar_t *r_imageUpsampleType;
+cvar_t *r_pbr;
+
+cvar_t *r_depthPrepass;
+cvar_t *r_sunShadows;
+cvar_t *r_sunlightMode;
+cvar_t *r_shadowFilter;
+cvar_t *r_shadowBlur;
+cvar_t *r_shadowMapSize;
+cvar_t *r_shadowCascadeZNear;
+cvar_t *r_shadowCascadeZFar;
+cvar_t *r_shadowCascadeZBias;
+cvar_t *r_forceSun;
+cvar_t *r_forceSunLightScale;
+cvar_t *r_forceSunAmbientScale;
+cvar_t *r_pshadowDist;
+
+cvar_t *r_postProcess;
+cvar_t *r_toneMap;
+cvar_t *r_forceToneMap;
+cvar_t *r_forceToneMapMin;
+cvar_t *r_forceToneMapAvg;
+cvar_t *r_forceToneMapMax;
+cvar_t *r_autoExposure;
+cvar_t *r_forceAutoExposure;
+cvar_t *r_forceAutoExposureMin;
+cvar_t *r_forceAutoExposureMax;
+cvar_t *r_cameraExposure;
+cvar_t *r_ssao;
+cvar_t *r_drawSunRays;
+cvar_t *r_cubeMapping;
+cvar_t *r_cubemapSize;
+
+cvar_t *r_dlightBacks;
+
+cvar_t *r_lodbias;
+cvar_t *r_lodscale;
+
+cvar_t *r_norefresh;
+cvar_t *r_drawentities;
+cvar_t *r_drawworld;
+cvar_t *r_speeds;
+cvar_t *r_fullbright;
+cvar_t *r_novis;
+cvar_t *r_nocull;
+cvar_t *r_facePlaneCull;
+cvar_t *r_showcluster;
+cvar_t *r_nocurves;
+
+cvar_t *r_allowExtensions;
+
+cvar_t *r_ext_compressed_textures;
+cvar_t *r_ext_multitexture;
+cvar_t *r_ext_compiled_vertex_array;
+cvar_t *r_ext_texture_env_add;
+cvar_t *r_ext_texture_filter_anisotropic;
+cvar_t *r_ext_max_anisotropy;
+
+cvar_t *r_ignoreGLErrors;
+
+// cvar_t	*r_stencilbits;
+cvar_t *r_texturebits;
+cvar_t *r_ext_multisample;
+cvar_t *r_ext_alpha_to_coverage;
+
+cvar_t *r_drawBuffer;
+cvar_t *r_lightmap;
+cvar_t *r_vertexLight;
+cvar_t *r_shadows;
+cvar_t *r_flares;
+cvar_t *r_nobind;
+cvar_t *r_singleShader;
+cvar_t *r_roundImagesDown;
+cvar_t *r_colorMipLevels;
+cvar_t *r_picmip;
+cvar_t *r_nomip;
+cvar_t *r_showtris;
+cvar_t *r_showsky;
+cvar_t *r_shownormals;
+cvar_t *r_finish;
+cvar_t *r_clear;
+cvar_t *r_textureMode;
+cvar_t *r_offsetFactor;
+cvar_t *r_offsetUnits;
+cvar_t *r_gamma;
+cvar_t *r_intensity;
+cvar_t *r_lockpvs;
+cvar_t *r_noportals;
+cvar_t *r_portalOnly;
+
+cvar_t *r_subdivisions;
+cvar_t *r_lodCurveError;
+
+cvar_t *r_overBrightBits;
+cvar_t *r_mapOverBrightBits;
+cvar_t *r_mapGreyScale;
+
+cvar_t *r_debugSurface;
+cvar_t *r_simpleMipMaps;
+
+cvar_t *r_showImages;
+cvar_t *r_defaultImage;
+
+cvar_t *r_ambientScale;
+cvar_t *r_directedScale;
+cvar_t *r_debugLight;
+cvar_t *r_debugSort;
+cvar_t *r_printShaders;
+cvar_t *r_saveFontData;
+
+cvar_t *r_marksOnTriangleMeshes;
+
+cvar_t *r_aviMotionJpegQuality;
+cvar_t *r_screenshotJpegQuality;
+cvar_t *r_screenshotFormat;
+
+static cvar_t *r_maxpolys;
+static cvar_t *r_maxpolyverts;
+int max_polys;
+int max_polyverts;
+
+
+#include "vk.h"
+Vk_Instance vk;
+Vk_World vk_world;
+
+
+
+/*
+** InitOpenGL
+**
+** This function is responsible for initializing a valid OpenGL subsystem.  This
+** is done by calling GLimp_Init (which gives us a working OGL subsystem) then
+** setting variables, checking GL constants, and reporting the gfx system config
+** to the user.
+*/
+static void InitOpenGL(void) {
+	//
+	// initialize OS specific portions of the renderer
+	//
+	// GLimp_Init directly or indirectly references the following cvars:
+	//		- r_fullscreen
+	//		- r_mode
+	//		- r_(color|depth|stencil)bits
+	//		- r_ignorehwgamma
+	//		- r_gamma
+	//
+
+	if (glConfig.vidWidth == 0) {
+		VKimp_Init();
+
+		gls.windowWidth = glConfig.vidWidth;
+		gls.windowHeight = glConfig.vidHeight;
+
+		gls.captureWidth = glConfig.vidWidth;
+		gls.captureHeight = glConfig.vidHeight;
+
+		if (r_fbo->integer) {
+			if (r_renderScale->integer) {
+				glConfig.vidWidth = r_renderWidth->integer;
+				glConfig.vidHeight = r_renderHeight->integer;
+			}
+
+			gls.captureWidth = glConfig.vidWidth;
+			gls.captureHeight = glConfig.vidHeight;
+
+			if (r_ext_supersample->integer) {
+				glConfig.vidWidth *= 2;
+				glConfig.vidHeight *= 2;
+			}
+		}
+
+		vk_initialize();
+
+		glConfig.deviceSupportsGamma = qfalse;
+
+
+		gls.deviceSupportsGamma = glConfig.deviceSupportsGamma;
+
+		if (r_ignorehwgamma->integer)
+			glConfig.deviceSupportsGamma = qfalse;
+
+		// print info
+		GfxInfo();
+
+		gls.initTime = ri.Milliseconds();
+	}
+
+	if (!vk.active) {
+		// might happen after REF_KEEP_WINDOW
+		vk_initialize();
+		gls.initTime = ri.Milliseconds();
+	}
+	if (vk.active) {
+		vk_init_descriptors();
+	} else {
+		ri.Error(ERR_FATAL, "Recursive error during Vulkan initialization");
+	}
+
+	// set default state
+	GL_SetDefaultState();
+
+	tr.inited = qtrue;
+}
+
+/*
+==================
+GL_CheckErrors
+==================
+*/
+void GL_CheckErrors(void) {
+}
+
+/*
+==============================================================================
+
+						SCREEN SHOTS
+
+NOTE TTimo
+some thoughts about the screenshots system:
+screenshots get written in fs_homepath + fs_gamedir
+vanilla q3 .. baseq3/screenshots/ *.tga
+team arena .. missionpack/screenshots/ *.tga
+
+two commands: "screenshot" and "screenshotJPEG"
+we use statics to store a count and start writing the first screenshot/screenshot????.tga (.jpg) available
+(with FS_FileExists / FS_FOpenFileWrite calls)
+FIXME: the statics don't get a reinit between fs_game changes
+
+==============================================================================
+*/
+
+/*
+==================
+RB_ReadPixels
+
+Reads an image but takes care of alignment issues for reading RGB images.
+
+Reads a minimum offset for where the RGB data starts in the image from
+integer stored at pointer offset. When the function has returned the actual
+offset was written back to address offset. This address will always have an
+alignment of packAlign to ensure efficient copying.
+
+Stores the length of padding after a line of pixels to address padlen
+
+Return value must be freed with ri.Hunk_FreeTempMemory()
+==================
+*/
+static byte *RB_ReadPixels(int x, int y, int width, int height, size_t *offset, int *padlen, int lineAlign) {
+	byte *buffer, *bufstart;
+	int linelen;
+	int bufAlign;
+	int packAlign = 1;
+
+	linelen = width * 3;
+
+	bufAlign = MAX(packAlign, 16); // for SIMD
+
+	// Allocate a few more bytes so that we can choose an alignment we like
+	// buffer = ri.Hunk_AllocateTempMemory(padwidth * height + *offset + bufAlign - 1);
+	buffer = ri.Hunk_AllocateTempMemory(width * height * 4 + *offset + bufAlign - 1);
+	bufstart = PADP((intptr_t)buffer + *offset, bufAlign);
+
+	vk_read_pixels(bufstart, width, height);
+
+	*offset = bufstart - buffer;
+	*padlen = PAD(linelen, packAlign) - linelen;
+
+	return buffer;
+}
+
+/*
+==================
+RB_TakeScreenshot
+==================
+*/
+void RB_TakeScreenshot(int x, int y, int width, int height, const char *fileName) {
+	const int header_size = 18;
+	byte *allbuf, *buffer;
+	byte *srcptr, *destptr;
+	byte *endline, *endmem;
+	byte temp;
+	int linelen, padlen;
+	size_t offset, memcount;
+
+	offset = header_size;
+	allbuf = RB_ReadPixels(x, y, width, height, &offset, &padlen, 0);
+	buffer = allbuf + offset - header_size;
+
+	Com_Memset(buffer, 0, header_size);
+	buffer[2] = 2; // uncompressed type
+	buffer[12] = width & 255;
+	buffer[13] = width >> 8;
+	buffer[14] = height & 255;
+	buffer[15] = height >> 8;
+	buffer[16] = 24; // pixel size
+
+	// swap rgb to bgr and remove padding from line endings
+	linelen = width * 3;
+
+	srcptr = destptr = allbuf + offset;
+	endmem = srcptr + (linelen + padlen) * height;
+
+	while (srcptr < endmem) {
+		endline = srcptr + linelen;
+
+		while (srcptr < endline) {
+			temp = srcptr[0];
+			*destptr++ = srcptr[2];
+			*destptr++ = srcptr[1];
+			*destptr++ = temp;
+
+			srcptr += 3;
+		}
+
+		// Skip the pad
+		srcptr += padlen;
+	}
+
+	memcount = linelen * height;
+
+	// gamma correction
+	R_GammaCorrect(allbuf + offset, memcount);
+
+	ri.FS_WriteFile(fileName, buffer, memcount + header_size);
+
+	ri.Hunk_FreeTempMemory(allbuf);
+}
+
+/*
+==================
+RB_TakeScreenshotJPEG
+==================
+*/
+void RB_TakeScreenshotJPEG(int x, int y, int width, int height, const char *fileName) {
+	byte *buffer;
+	size_t offset = 0, memcount;
+	int padlen;
+
+	buffer = RB_ReadPixels(x, y, width, height, &offset, &padlen, 0);
+	memcount = (width * 3 + padlen) * height;
+
+	// gamma correction
+	R_GammaCorrect(buffer + offset, memcount);
+
+	RE_SaveJPG(fileName, r_screenshotJpegQuality->integer, width, height, buffer + offset, padlen);
+	ri.Hunk_FreeTempMemory(buffer);
+}
+
+/*
+==================
+RB_TakeScreenshotPNG
+==================
+*/
+void RB_TakeScreenshotPNG(int x, int y, int width, int height, const char *fileName) {
+	byte *buffer;
+	size_t offset = 0, memcount;
+	int padlen;
+
+	buffer = RB_ReadPixels(x, y, width, height, &offset, &padlen, 0);
+	memcount = (width * 3 + padlen) * height;
+
+	// gamma correction
+	R_GammaCorrect(buffer + offset, memcount);
+
+	RE_SavePNG(fileName, width, height, buffer + offset, padlen);
+	ri.Hunk_FreeTempMemory(buffer);
+}
+
+static void FillBMPHeader(byte *buffer, int width, int height, int memcount, int header_size) {
+	int filesize;
+	Com_Memset(buffer, 0, header_size);
+
+	// bitmap file header
+	buffer[0] = 'B';
+	buffer[1] = 'M';
+	filesize = memcount + header_size;
+	buffer[2] = (filesize >> 0) & 255;
+	buffer[3] = (filesize >> 8) & 255;
+	buffer[4] = (filesize >> 16) & 255;
+	buffer[5] = (filesize >> 24) & 255;
+	buffer[10] = header_size; // data offset
+
+	// bitmap info header
+	buffer[14] = 40; // size of this header
+	buffer[18] = (width >> 0) & 255;
+	buffer[19] = (width >> 8) & 255;
+	buffer[20] = (width >> 16) & 255;
+	buffer[21] = (width >> 24) & 255;
+
+	buffer[22] = (height >> 0) & 255;
+	buffer[23] = (height >> 8) & 255;
+	buffer[24] = (height >> 16) & 255;
+	buffer[25] = (height >> 24) & 255;
+	buffer[26] = 1;	 // number of color planes
+	buffer[28] = 24; // bpp
+
+	buffer[34] = (memcount >> 0) & 255;
+	buffer[35] = (memcount >> 8) & 255;
+	buffer[36] = (memcount >> 16) & 255;
+	buffer[37] = (memcount >> 24) & 255;
+	buffer[38] = 0xC4; // horizontal dpi
+	buffer[39] = 0x0E; // horizontal dpi
+	buffer[42] = 0xC4; // vertical dpi
+	buffer[43] = 0x0E; // vertical dpi
+}
+
+/*
+==================
+RB_TakeScreenshotBMP
+==================
+*/
+void RB_TakeScreenshotBMP(int x, int y, int width, int height, const char *fileName, int clipboardOnly) {
+	byte *allbuf;
+	byte *buffer; // destination buffer
+	byte *srcptr, *srcline;
+	byte *destptr, *dstline;
+	byte *endmem;
+	byte temp[4];
+	size_t memcount, offset;
+	const int header_size = 54; // bitmapfileheader(14) + bitmapinfoheader(40)
+	int scanlen, padlen;
+	int scanpad, len;
+
+	offset = header_size;
+
+	allbuf = RB_ReadPixels(x, y, width, height, &offset, &padlen, 4);
+	buffer = allbuf + offset;
+
+	// scanline length
+	scanlen = PAD(width * 3, 4);
+	scanpad = scanlen - width * 3;
+	memcount = scanlen * height;
+
+	// swap rgb to bgr and add line padding
+	if (scanpad == 0 && padlen == 0) {
+		// fastest case
+		srcptr = destptr = allbuf + offset;
+		endmem = srcptr + scanlen * height;
+		while (srcptr < endmem) {
+			temp[0] = srcptr[0];
+			destptr[0] = srcptr[2];
+			destptr[2] = temp[0];
+			destptr += 3;
+			srcptr += 3;
+		}
+	} else {
+		// move destination buffer forward if source padding is greater than for BMP
+		if (padlen > scanpad)
+			buffer += (width * 3 + padlen - scanlen) * height;
+		// point on last line
+		srcptr = allbuf + offset + (height - 1) * (width * 3 + padlen);
+		destptr = buffer + (height - 1) * scanlen;
+		len = (width * 3 - 3);
+		while (destptr >= buffer) {
+			srcline = srcptr + len;
+			dstline = destptr + len;
+			while (srcline >= srcptr) {
+				temp[2] = srcline[0];
+				temp[1] = srcline[1];
+				temp[0] = srcline[2];
+				dstline[0] = temp[0];
+				dstline[1] = temp[1];
+				dstline[2] = temp[2];
+				dstline -= 3;
+				srcline -= 3;
+			}
+			srcptr -= (width * 3 + padlen);
+			destptr -= scanlen;
+		}
+	}
+
+	// fill this last to avoid data overwrite in case when we're moving destination buffer forward
+	FillBMPHeader(buffer - header_size, width, height, memcount, header_size);
+
+	// gamma correction
+	R_GammaCorrect(buffer, memcount);
+
+	if (clipboardOnly) {
+		// copy starting from bitmapinfoheader
+		ri.Printf(PRINT_WARNING, "Clipboard screenshots are unavailable\n");
+	} else {
+		ri.FS_WriteFile(fileName, buffer - header_size, memcount + header_size);
+	}
+
+	ri.Hunk_FreeTempMemory(allbuf);
+}
+
+/*
+====================
+R_LevelShot
+
+levelshots are specialized thumbnails for
+the menu system, sampled down from full screen distorted images
+====================
+*/
+static void R_LevelShot(void) {
+	char checkname[MAX_OSPATH];
+	byte *buffer;
+	byte *source, *allsource;
+	byte *src, *dst;
+	size_t offset = 0;
+	int padlen;
+	int x, y;
+	int r, g, b;
+	float xScale, yScale;
+	int xx, yy;
+	int width, height;
+	int arg;
+	int lscount;
+
+	// Allow custom resample width/height
+	arg = atoi(ri.Cmd_Argv(2));
+	if (arg > 0)
+		width = height = arg;
+	else
+		width = height = 256;
+
+	if (width > gls.captureWidth)
+		width = gls.captureWidth;
+	if (height > gls.captureHeight)
+		height = gls.captureHeight;
+
+	// scan for a free number
+	for (lscount = 1; lscount <= MAX_LEVELSHOTS; lscount++) {
+		Com_sprintf(checkname, sizeof(checkname), "levelshots/%sB%i.jpg", tr.world->baseName, lscount);
+
+		if (!ri.FS_FileExists(checkname)) {
+			break; // file doesn't exist
+		}
+	}
+
+	if (lscount > MAX_LEVELSHOTS) {
+		ri.Printf(PRINT_ALL, "LevelShot: Couldn't create a file\n");
+		return;
+	}
+
+	allsource = RB_ReadPixels(0, 0, gls.captureWidth, gls.captureHeight, &offset, &padlen, 0);
+	source = allsource + offset;
+
+	buffer = ri.Hunk_AllocateTempMemory(width * height * 3);
+
+	// resample from source
+	xScale = gls.captureWidth / (float)(width * 4.0f);
+	yScale = gls.captureHeight / (float)(height * 3.0f);
+	for (y = 0; y < height; y++) {
+		for (x = 0; x < width; x++) {
+			r = g = b = 0;
+			for (yy = 0; yy < 3; yy++) {
+				for (xx = 0; xx < 4; xx++) {
+					src = source + (3 * gls.captureWidth + padlen) * (int)((y * 3 + yy) * yScale) +
+						  3 * (int)((x * 4 + xx) * xScale);
+					r += src[0];
+					g += src[1];
+					b += src[2];
+				}
+			}
+			dst = buffer + 3 * (y * width + x);
+			dst[0] = r / 12;
+			dst[1] = g / 12;
+			dst[2] = b / 12;
+		}
+	}
+
+	// gamma correction
+	R_GammaCorrect(buffer, width * height * 3);
+
+	RE_SaveJPG(checkname, r_screenshotJpegQuality->integer, width, height, buffer, 0);
+
+	ri.Hunk_FreeTempMemory(buffer);
+	ri.Hunk_FreeTempMemory(allsource);
+
+	ri.Printf(PRINT_ALL, "Wrote %s\n", checkname);
+}
+
+/*
+==================
+R_ScreenShot_f
+
+screenshot
+screenshot [silent]
+screenshot [levelshot]
+screenshot [filename]
+
+Doesn't print the pacifier message if there is a second arg
+==================
+*/
+static void R_ScreenShot_f(void) {
+	char checkname[MAX_OSPATH];
+	static int lastNumber = -1;
+	qboolean silent;
+	int typeMask;
+	const char *ext;
+
+	if (VKimp_IsMinimized() && !RE_CanMinimize()) {
+		ri.Printf(PRINT_WARNING,
+				  "WARNING: unable to take screenshot when minimized because FBO is not available/enabled.\n");
+		return;
+	}
+
+	if (!strcmp(ri.Cmd_Argv(1), "levelshot")) {
+		R_LevelShot();
+		return;
+	}
+
+	if (Q_stricmp(ri.Cmd_Argv(0), "screenshotPNG") == 0) {
+		typeMask = SCREENSHOT_PNG;
+		ext = ".png";
+	} else if (Q_stricmp(ri.Cmd_Argv(0), "screenshotJPEG") == 0) {
+		typeMask = SCREENSHOT_JPG;
+		ext = ".jpg";
+	} else if (Q_stricmp(ri.Cmd_Argv(0), "screenshotBMP") == 0) {
+		typeMask = SCREENSHOT_BMP;
+		ext = ".bmp";
+	} else {
+		int type = r_screenshotFormat->integer;
+		if (type > 1) {
+			typeMask = SCREENSHOT_PNG;
+			ext = ".png";
+		} else if (type == 1) {
+			typeMask = SCREENSHOT_JPG;
+			ext = ".jpg";
+		} else {
+			typeMask = SCREENSHOT_TGA;
+			ext = ".tga";
+		}
+	}
+
+	// check if already scheduled
+	if (backEnd.screenshotMask & typeMask)
+		return;
+
+	if (!strcmp(ri.Cmd_Argv(1), "silent")) {
+		silent = qtrue;
+	} else if (typeMask == SCREENSHOT_BMP && !strcmp(ri.Cmd_Argv(1), "clipboard")) {
+		backEnd.screenshotMask |= SCREENSHOT_BMP_CLIPBOARD;
+		silent = qtrue;
+	} else {
+		silent = qfalse;
+	}
+
+	if (ri.Cmd_Argc() == 2 && !silent) {
+		// explicit filename
+		Com_sprintf(checkname, MAX_OSPATH, "screenshots/%s%s", ri.Cmd_Argv(1), ext);
+	} else {
+		if (backEnd.screenshotMask & SCREENSHOT_BMP_CLIPBOARD) {
+			// no need for filename, copy to system buffer
+			checkname[0] = '\0';
+		} else {
+			// scan for a free filename
+			if (lastNumber == -1) {
+				lastNumber = 0;
+			}
+			for (; lastNumber <= 9999; lastNumber++) {
+				R_ScreenshotFilename(lastNumber, checkname, sizeof(checkname), ext);
+				if (!ri.FS_FileExists(checkname)) {
+					break;
+				}
+			}
+			if (lastNumber >= 9999) {
+				ri.Printf(PRINT_ALL, "ScreenShot: Couldn't create a file\n");
+				return;
+			}
+			lastNumber++;
+		}
+	}
+
+	// we will make screenshot right at the end of RE_EndFrame()
+	backEnd.screenshotMask |= typeMask;
+	if (typeMask == SCREENSHOT_PNG) {
+		backEnd.screenShotPNGsilent = silent;
+		Q_strncpyz(backEnd.screenshotPNG, checkname, sizeof(backEnd.screenshotPNG));
+	} else if (typeMask == SCREENSHOT_JPG) {
+		backEnd.screenShotJPGsilent = silent;
+		Q_strncpyz(backEnd.screenshotJPG, checkname, sizeof(backEnd.screenshotJPG));
+	} else if (typeMask == SCREENSHOT_BMP) {
+		backEnd.screenShotBMPsilent = silent;
+		Q_strncpyz(backEnd.screenshotBMP, checkname, sizeof(backEnd.screenshotBMP));
+	} else {
+		backEnd.screenShotTGAsilent = silent;
+		Q_strncpyz(backEnd.screenshotTGA, checkname, sizeof(backEnd.screenshotTGA));
+	}
+}
+
+//============================================================================
+
+/*
+==================
+RB_TakeVideoFrameCmd
+==================
+*/
+const void *RB_TakeVideoFrameCmd(const void *data) {
+	const videoFrameCommand_t *cmd;
+	byte *cBuf;
+	size_t memcount, linelen;
+	int padwidth, avipadwidth, padlen, avipadlen;
+	int packAlign;
+
+	cmd = (const videoFrameCommand_t *)data;
+
+	packAlign = 1;
+
+	linelen = cmd->width * 3;
+
+	// Alignment stuff for glReadPixels
+	padwidth = PAD(linelen, packAlign);
+	padlen = padwidth - linelen;
+	// AVI line padding
+	avipadwidth = PAD(linelen, AVI_LINE_PADDING);
+	avipadlen = avipadwidth - linelen;
+
+	cBuf = PADP(cmd->captureBuffer, packAlign);
+
+	vk_read_pixels(cBuf, cmd->width, cmd->height);
+
+	memcount = padwidth * cmd->height;
+
+	// gamma correction
+	R_GammaCorrect(cBuf, memcount);
+
+	if (cmd->motionJpeg) {
+		memcount = RE_SaveJPGToBuffer(cmd->encodeBuffer, linelen * cmd->height, r_aviMotionJpegQuality->integer,
+									  cmd->width, cmd->height, cBuf, padlen);
+		ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, memcount);
+	} else {
+		byte *lineend, *memend;
+		byte *srcptr, *destptr;
+
+		srcptr = cBuf;
+		destptr = cmd->encodeBuffer;
+		memend = srcptr + memcount;
+
+		// swap R and B and remove line paddings
+		while (srcptr < memend) {
+			lineend = srcptr + linelen;
+			while (srcptr < lineend) {
+				*destptr++ = srcptr[2];
+				*destptr++ = srcptr[1];
+				*destptr++ = srcptr[0];
+				srcptr += 3;
+			}
+
+			Com_Memset(destptr, '\0', avipadlen);
+			destptr += avipadlen;
+
+			srcptr += padlen;
+		}
+
+		ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, avipadwidth * cmd->height);
+	}
+
+	return (const void *)(cmd + 1);
+}
+
+//============================================================================
+
+/*
+** GL_SetDefaultState
+*/
+static void GL_SetDefaultState(void) {
+	GL_TextureMode(r_textureMode->string);
+
+	glState.glStateBits = GLS_DEPTHTEST_DISABLE | GLS_DEPTHMASK_TRUE;
+}
+
+/*
+================
+R_PrintLongString
+
+Workaround for ri.Printf's 1024 characters buffer limit.
+================
+*/
+static void R_PrintLongString(const char *string) {
+	char buffer[1024];
+	const char *p;
+	int size = strlen(string);
+
+	p = string;
+	while (size > 0) {
+		Q_strncpyz(buffer, p, sizeof(buffer));
+		ri.Printf(PRINT_DEVELOPER, "%s", buffer);
+		p += 1023;
+		size -= 1023;
+	}
+}
+
+/*
+================
+GfxInfo
+
+Prints persistent rendering configuration
+================
+*/
+static void GfxInfo(void) {
+	const char *fsstrings[] = {"windowed", "fullscreen"};
+	const char *fs;
+	int mode;
+	ri.Printf(PRINT_ALL, "\nVK_VENDOR: %s\n", glConfig.vendor_string);
+	ri.Printf(PRINT_ALL, "VK_RENDERER: %s\n", glConfig.renderer_string);
+	ri.Printf(PRINT_ALL, "VK_VERSION: %s\n", glConfig.version_string);
+
+	if (vk.driverNote[0] != '\0') {
+		ri.Printf(PRINT_ALL, "%s", vk.driverNote);
+	}
+
+	ri.Printf(PRINT_DEVELOPER, "VK_EXTENSIONS: ");
+	R_PrintLongString(glConfig.extensions_string);
+
+	ri.Printf(PRINT_ALL, "\nVK_MAX_TEXTURE_SIZE: %d\n", glConfig.maxTextureSize);
+	ri.Printf(PRINT_ALL, "VK_MAX_TEXTURE_UNITS: %d\n", glConfig.numTextureUnits);
+
+	ri.Printf(PRINT_ALL, "\nPIXELFORMAT: color(%d-bits) Z(%d-bit) stencil(%d-bits)\n", glConfig.colorBits,
+			  glConfig.depthBits, glConfig.stencilBits);
+	ri.Printf(PRINT_ALL, " presentation: %s\n", vk_format_string(vk.present_format.format));
+	if (vk.color_format != vk.present_format.format) {
+		ri.Printf(PRINT_ALL, " color: %s\n", vk_format_string(vk.color_format));
+	}
+	if (vk.capture_format != vk.present_format.format || vk.capture_format != vk.color_format) {
+		ri.Printf(PRINT_ALL, " capture: %s\n", vk_format_string(vk.capture_format));
+	}
+	ri.Printf(PRINT_ALL, " depth: %s\n", vk_format_string(vk.depth_format));
+	ri.Printf(PRINT_ALL, " compressed textures (BC): %s\n",
+			  (vk.textureCompressionBC && r_ext_compressed_textures->integer) ? "enabled" : "disabled");
+	if (glConfig.isFullscreen) {
+		char modefs[MAX_CVAR_VALUE_STRING];
+		ri.Cvar_VariableStringBuffer("r_modeFullscreen", modefs, sizeof(modefs));
+		if (*modefs)
+			mode = atoi(modefs);
+		else
+			mode = ri.Cvar_VariableIntegerValue("r_mode");
+		fs = fsstrings[1];
+	} else {
+		mode = ri.Cvar_VariableIntegerValue("r_mode");
+		fs = fsstrings[0];
+	}
+
+	if (glConfig.vidWidth != gls.windowWidth || glConfig.vidHeight != gls.windowHeight) {
+		ri.Printf(PRINT_ALL, "RENDER: %d x %d, MODE: %d, %d x %d %s hz:", glConfig.vidWidth, glConfig.vidHeight, mode,
+				  gls.windowWidth, gls.windowHeight, fs);
+	} else {
+		ri.Printf(PRINT_ALL, "MODE: %d, %d x %d %s hz:", mode, gls.windowWidth, gls.windowHeight, fs);
+	}
+
+	if (glConfig.displayFrequency) {
+		ri.Printf(PRINT_ALL, "%d\n", glConfig.displayFrequency);
+	} else {
+		ri.Printf(PRINT_ALL, "N/A\n");
+	}
+
+}
+
+/*
+================
+VarInfo
+
+Prints info that may change every R_Init() call
+================
+*/
+static void VarInfo(void) {
+	if (glConfig.deviceSupportsGamma) {
+		ri.Printf(PRINT_ALL, "GAMMA: hardware w/ %d overbright bits\n", tr.overbrightBits);
+	} else {
+		ri.Printf(PRINT_ALL, "GAMMA: software w/ %d overbright bits\n", tr.overbrightBits);
+	}
+
+	ri.Printf(PRINT_ALL, "texturemode: %s\n", r_textureMode->string);
+	ri.Printf(PRINT_ALL, "texture bits: %d\n", r_texturebits->integer ? r_texturebits->integer : 32);
+	ri.Printf(PRINT_ALL, "picmip: %d%s\n", r_picmip->integer, r_nomip->integer ? ", worldspawn only" : "");
+
+	if (r_vertexLight->integer) {
+		ri.Printf(PRINT_ALL, "HACK: using vertex lightmap approximation\n");
+	}
+	if (r_finish->integer) {
+		ri.Printf(PRINT_ALL, "Forcing glFinish\n");
+	}
+}
+
+/*
+===============
+GfxInfo_f
+===============
+*/
+static void GfxInfo_f(void) {
+	GfxInfo();
+	VarInfo();
+}
+
+static void VkInfo_f(void) {
+	ri.Printf(PRINT_ALL, "max_vertex_usage: %iKb\n", (int)((vk.stats.vertex_buffer_max + 1023) / 1024));
+	ri.Printf(PRINT_ALL, "max_push_size: %ib\n", vk.stats.push_size_max);
+
+	ri.Printf(PRINT_ALL, "pipeline handles: %i\n", vk.pipeline_create_count);
+	ri.Printf(PRINT_ALL, "pipeline descriptors: %i, base: %i\n", vk.pipelines_count, vk.pipelines_world_base);
+	ri.Printf(PRINT_ALL, "image chunks: %i\n", vk_world.num_image_chunks);
+}
+
+/*
+===============
+R_Register
+===============
+*/
+static void R_Register(void) {
+	// make sure all the commands added here are also removed in R_Shutdown
+	ri.Cmd_AddCommand("imagelist", R_ImageList_f);
+	ri.Cmd_AddCommand("shaderlist", R_ShaderList_f);
+	ri.Cmd_AddCommand("skinlist", R_SkinList_f);
+	ri.Cmd_AddCommand("modellist", R_Modellist_f);
+	ri.Cmd_AddCommand("screenshot", R_ScreenShot_f);
+	ri.Cmd_AddCommand("screenshotJPEG", R_ScreenShot_f);
+	ri.Cmd_AddCommand("screenshotPNG", R_ScreenShot_f);
+	ri.Cmd_AddCommand("screenshotBMP", R_ScreenShot_f);
+	ri.Cmd_AddCommand("gfxinfo", GfxInfo_f);
+	ri.Cmd_AddCommand("vkinfo", VkInfo_f);
+	ri.Cmd_AddCommand("exportCubemaps", R_ExportCubemaps_f);
+
+	//
+	// temporary latched variables that can only change over a restart
+	//
+	r_fullbright = ri.Cvar_Get("r_fullbright", "0", CVAR_LATCH);
+	ri.Cvar_SetDescription(r_fullbright, "Debugging tool to render the entire level without lighting.");
+	r_overBrightBits = ri.Cvar_Get("r_overBrightBits", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_overBrightBits, "Sets the intensity of overall brightness of texture pixels.");
+	r_mapOverBrightBits = ri.Cvar_Get("r_mapOverBrightBits", "2", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_mapOverBrightBits,
+						   "Sets the number of overbright bits baked into all lightmaps and map data.");
+	r_intensity = ri.Cvar_Get("r_intensity", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_intensity, 1, 255, qfalse);
+	ri.Cvar_SetDescription(r_intensity, "Global texture lighting scale.");
+	r_singleShader = ri.Cvar_Get("r_singleShader", "0", CVAR_CHEAT | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_singleShader, "Debugging tool that only uses the default shader for all rendering.");
+	r_defaultImage = ri.Cvar_Get("r_defaultImage", "", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(
+		r_defaultImage,
+		"Replace default (missing) image texture by either exact file or solid #rgb|#rrggbb background color.");
+
+	r_simpleMipMaps = ri.Cvar_Get("r_simpleMipMaps", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_simpleMipMaps, "Whether or not to use a simple mipmapping algorithm or a more correct "
+											"one:\n 0: off (proper linear filter)\n 1: on (for slower machines)");
+	r_vertexLight = ri.Cvar_Get("r_vertexLight", "0", CVAR_ARCHIVE | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_vertexLight, "Set to 1 to use vertex light instead of lightmaps, collapse all multi-stage "
+										  "shaders into single-stage ones, might cause rendering artifacts.");
+
+	r_picmip = ri.Cvar_Get("r_picmip", "0", CVAR_ARCHIVE | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_picmip, 0, 16, qtrue);
+	ri.Cvar_SetDescription(r_picmip, "Set texture quality, lower is better.");
+
+	r_nomip = ri.Cvar_Get("r_nomip", "0", CVAR_ARCHIVE | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_nomip, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_nomip, "Apply picmip only on worldspawn textures.");
+
+	r_neatsky = ri.Cvar_Get("r_neatsky", "0", CVAR_ARCHIVE | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_neatsky, "Disables texture mipping for skies.");
+	r_roundImagesDown = ri.Cvar_Get("r_roundImagesDown", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_roundImagesDown, "When images are scaled, round images down instead of up.");
+	r_colorMipLevels = ri.Cvar_Get("r_colorMipLevels", "0", CVAR_LATCH);
+	ri.Cvar_SetDescription(
+		r_colorMipLevels,
+		"Debugging tool to artificially color different mipmap levels so that they are more apparent.");
+	r_detailTextures = ri.Cvar_Get("r_detailtextures", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_detailTextures, "Enables usage of shader stages flagged as detail.");
+	r_texturebits = ri.Cvar_Get("r_texturebits", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_texturebits, "Number of texture bits per texture.");
+
+	r_mergeLightmaps = ri.Cvar_Get("r_mergeLightmaps", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_mergeLightmaps, "Merge built-in small lightmaps into bigger lightmaps (atlases).");
+#ifdef USE_VBO
+	r_vbo = ri.Cvar_Get("r_vbo", "1", CVAR_ARCHIVE | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_vbo, "Use Vertex Buffer Objects to cache static map geometry, may improve FPS on modern "
+								  "GPUs, increases hunk memory usage by 15-30MB (map-dependent).");
+#endif
+
+	r_mapGreyScale = ri.Cvar_Get("r_mapGreyScale", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_mapGreyScale, -1, 1, qfalse);
+	ri.Cvar_SetDescription(r_mapGreyScale, "Desaturate world map textures only, works independently from "
+										   "\\r_greyscale, negative values only desaturate lightmaps.");
+
+	r_subdivisions = ri.Cvar_Get("r_subdivisions", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_subdivisions, "Distance to subdivide bezier curved surfaces. Higher values mean less "
+										   "subdivision and less geometric complexity.");
+
+	r_maxpolys = ri.Cvar_Get("r_maxpolys", XSTRING(MAX_POLYS), CVAR_LATCH);
+	ri.Cvar_SetDescription(r_maxpolys, "Maximum number of polygons to draw in a scene.");
+	r_maxpolyverts = ri.Cvar_Get("r_maxpolyverts", XSTRING(MAX_POLYVERTS), CVAR_LATCH);
+	ri.Cvar_SetDescription(r_maxpolyverts, "Maximum number of polygon vertices to draw in a scene.");
+
+	//
+	// archived variables that can change at any time
+	//
+	r_lodCurveError = ri.Cvar_Get("r_lodCurveError", "250", CVAR_ARCHIVE_ND);
+	ri.Cvar_CheckRange(r_lodCurveError, -1, 8192, qfalse);
+	ri.Cvar_SetDescription(
+		r_lodCurveError,
+		"Level of detail error on curved surface grids. Higher values result in better quality at a distance.");
+	r_lodbias = ri.Cvar_Get("r_lodbias", "-2", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(
+		r_lodbias, "Sets the level of detail of in-game models:\n -2: Ultra (further delays LOD transition in the "
+				   "distance)\n -1: Very High (delays LOD transition in the distance)\n 0: High\n 1: Medium\n 2: Low");
+	r_flares = ri.Cvar_Get("r_flares", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_flares, "Enables corona effects on light sources.");
+	r_znear = ri.Cvar_Get("r_znear", "4", CVAR_CHEAT);
+	ri.Cvar_CheckRange(r_znear, 0.001, 200, qfalse);
+	ri.Cvar_SetDescription(r_znear, "Viewport distance from view origin (how close objects can be to the player before "
+									"they're clipped out of the scene).");
+	r_zproj = ri.Cvar_Get("r_zproj", "64", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_zproj, "Projected viewport frustum.");
+	r_stereoSeparation = ri.Cvar_Get("r_stereoSeparation", "64", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(
+		r_stereoSeparation,
+		"Control eye separation. Resulting separation is \\r_zproj divided by this value in standard units.");
+	r_ignoreGLErrors = ri.Cvar_Get("r_ignoreGLErrors", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_ignoreGLErrors, "Ignore OpenGL errors.");
+	r_teleporterFlash = ri.Cvar_Get("r_teleporterFlash", "1", CVAR_ARCHIVE);
+	ri.Cvar_SetDescription(r_teleporterFlash,
+						   "Show a white screen instead of a black screen when being teleported in hyperspace.");
+	r_fastsky = ri.Cvar_Get("r_fastsky", "0", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_fastsky, "Draw flat colored skies.");
+	r_drawSun = ri.Cvar_Get("r_drawSun", "0", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_drawSun, "Draw sun shader in skies.");
+	r_dynamiclight = ri.Cvar_Get("r_dynamiclight", "1", CVAR_ARCHIVE);
+	ri.Cvar_SetDescription(r_dynamiclight, "Enables dynamic lighting.");
+#ifdef USE_PMLIGHT
+#if arm32 || arm64 // RPi4 Vulkan driver have very poor GLSL shaders performance...
+	r_dlightMode = ri.Cvar_Get("r_dlightMode", "0", CVAR_ARCHIVE);
+#else
+	r_dlightMode = ri.Cvar_Get("r_dlightMode", "1", CVAR_ARCHIVE);
+#endif
+	ri.Cvar_CheckRange(r_dlightMode, 0, 2, qtrue);
+	ri.Cvar_SetDescription(
+		r_dlightMode, "Dynamic light mode:\n 0: VQ3 'fake' dynamic lights\n 1: High-quality per-pixel dynamic lights, "
+					  "slightly faster than VQ3's on modern hardware\n 2: Same as 1 but applies to all MD3 models too");
+	r_dlightScale = ri.Cvar_Get("r_dlightScale", "0.5", CVAR_ARCHIVE_ND);
+	ri.Cvar_CheckRange(r_dlightScale, 0.1, 1, qfalse);
+	ri.Cvar_SetDescription(r_dlightScale, "Scales dynamic light radius.");
+	r_dlightIntensity = ri.Cvar_Get("r_dlightIntensity", "1.0", CVAR_ARCHIVE_ND);
+	ri.Cvar_CheckRange(r_dlightIntensity, 0.1, 1, qfalse);
+	ri.Cvar_SetDescription(r_dlightIntensity, "Adjusts dynamic light intensity but not radius.");
+#endif // USE_PMLIGHT
+
+	r_dlightSaturation = ri.Cvar_Get("r_dlightSaturation", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_CheckRange(r_dlightSaturation, 0, 1, qfalse);
+
+	r_dlightBacks = ri.Cvar_Get("r_dlightBacks", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(
+		r_dlightBacks,
+		"Whether or not dynamic lights should light up back-face culled geometry, affects only VQ3 dynamic lights.");
+	r_finish = ri.Cvar_Get("r_finish", "0", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_finish, "Force a glFinish call after rendering a scene.");
+	r_textureMode = ri.Cvar_Get("r_textureMode", "GL_LINEAR_MIPMAP_NEAREST", CVAR_ARCHIVE);
+	ri.Cvar_SetDescription(
+		r_textureMode,
+		"Texture interpolation mode:\n GL_NEAREST: Nearest neighbor interpolation and will therefore appear similar to "
+		"Quake II except with the added colored lighting\n GL_LINEAR: Linear interpolation and will appear to blend in "
+		"objects that are closer than the resolution that the textures are set as\n GL_NEAREST_MIPMAP_NEAREST: Nearest "
+		"neighbor interpolation with mipmapping for bilinear hardware, mipmapping will blend objects that are farther "
+		"away than the resolution that they are set as\n GL_LINEAR_MIPMAP_NEAREST: Linear interpolation with "
+		"mipmapping for bilinear hardware\n GL_NEAREST_MIPMAP_LINEAR: Nearest neighbor interpolation with mipmapping "
+		"for trilinear hardware\n GL_LINEAR_MIPMAP_LINEAR: Linear interpolation with mipmapping for trilinear "
+		"hardware");
+
+	r_gamma = ri.Cvar_Get("r_gamma", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_CheckRange(r_gamma, 0.5, 3, qfalse);
+	ri.Cvar_SetDescription(r_gamma, "Gamma correction factor.");
+
+	r_facePlaneCull = ri.Cvar_Get("r_facePlaneCull", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_facePlaneCull, "Enables culling of planar surfaces with back side test.");
+
+	r_railWidth = ri.Cvar_Get("r_railWidth", "16", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_railWidth, "Radius of railgun trails.");
+	r_railCoreWidth = ri.Cvar_Get("r_railCoreWidth", "6", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_railCoreWidth,
+						   "Size of railgun trail rings when enabled in game code (normally \\cg_oldRail 0).");
+	r_railSegmentLength = ri.Cvar_Get("r_railSegmentLength", "32", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_railSegmentLength, "Length of segments in railgun trails.");
+
+	r_ambientScale = ri.Cvar_Get("r_ambientScale", "0.6", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_ambientScale, "Light grid ambient light scaling on entity models.");
+	r_directedScale = ri.Cvar_Get("r_directedScale", "1", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_directedScale, "Light grid direct light scaling on entity models.");
+
+	r_anaglyphMode = ri.Cvar_Get("r_anaglyphMode", "0", CVAR_ARCHIVE);
+	ri.Cvar_CheckRange(r_anaglyphMode, 0, 8, qtrue);
+	ri.Cvar_SetDescription(
+		r_anaglyphMode,
+		"Enable rendering of anaglyph images. Valid options for 3D glasses types:\n"
+		" 0: Disabled\n 1: Red-cyan\n 2: Red-blue\n 3: Red-green\n 4: Green-magenta\n 5-8: Swapped eyes");
+
+	r_greyscale = ri.Cvar_Get("r_greyscale", "0", CVAR_ARCHIVE_ND);
+	ri.Cvar_CheckRange(r_greyscale, -1, 1, qfalse);
+	ri.Cvar_SetDescription(r_greyscale, "Desaturate rendered frame, requires \\r_fbo 1.");
+
+	r_dither = ri.Cvar_Get("r_dither", "0", CVAR_ARCHIVE_ND);
+	ri.Cvar_CheckRange(r_dither, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_dither,
+						   "Set dithering mode:\n 0 - disabled\n 1 - ordered\nRequires " S_COLOR_CYAN "\\r_fbo 1.");
+
+	r_presentBits = ri.Cvar_Get("r_presentBits", "24", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_presentBits, 16, 30, qtrue);
+	ri.Cvar_SetDescription(r_presentBits,
+						   "Select color bits used for presentation surfaces\nRequires " S_COLOR_CYAN "\\r_fbo 1.");
+
+	//
+	// temporary variables that can change at any time
+	//
+	r_showImages = ri.Cvar_Get("r_showImages", "0", CVAR_TEMP);
+	ri.Cvar_SetDescription(r_showImages, "Draw all images currently loaded into memory:\n 0: Disabled\n 1: Show images "
+										 "set to uniform size\n 2: Show images with scaled relative to largest image");
+
+	r_debugLight = ri.Cvar_Get("r_debuglight", "0", CVAR_TEMP);
+	ri.Cvar_SetDescription(r_debugLight, "Debugging tool to print ambient and directed lighting information.");
+	r_debugSort = ri.Cvar_Get("r_debugSort", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(
+		r_debugSort, "Debugging tool to filter out shaders with depth sorting order values higher than the set value.");
+	r_printShaders = ri.Cvar_Get("r_printShaders", "0", 0);
+	ri.Cvar_SetDescription(r_printShaders, "Debugging tool to print on console of the number of shaders used.");
+	r_saveFontData = ri.Cvar_Get("r_saveFontData", "0", 0);
+
+	r_nocurves = ri.Cvar_Get("r_nocurves", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_nocurves, "Set to 1 to disable drawing world bezier curves. Set to 0 to enable.");
+	r_drawworld = ri.Cvar_Get("r_drawworld", "1", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_drawworld, "Set to 0 to disable drawing the world. Set to 1 to enable.");
+	r_lightmap = ri.Cvar_Get("r_lightmap", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_lightmap, "Show only lightmaps on all world surfaces.");
+	r_portalOnly = ri.Cvar_Get("r_portalOnly", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_portalOnly, "Set to 1 to render only first portal view if it is present on the scene.");
+
+	r_flareSize = ri.Cvar_Get("r_flareSize", "40", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_flareSize, "Radius of light flares. Requires \\r_flares 1.");
+	ri.Cvar_CheckRange(r_flareSize, 1, 40, qfalse);
+
+	r_flareFade = ri.Cvar_Get("r_flareFade", "10", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_flareFade, "Distance to fade out light flares. Requires \\r_flares 1.");
+	r_flareCoeff = ri.Cvar_Get("r_flareCoeff", "150", CVAR_CHEAT);
+	ri.Cvar_CheckRange(r_flareCoeff, 0.1, FLT_MAX, qfalse);
+	ri.Cvar_SetDescription(r_flareCoeff,
+						   "Coefficient for the light flare intensity falloff function. Requires \\r_flares 1.");
+
+	r_skipBackEnd = ri.Cvar_Get("r_skipBackEnd", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_skipBackEnd, "Skips loading rendering backend.");
+
+	r_lodscale = ri.Cvar_Get("r_lodscale", "5", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_lodscale, "Set scale for level of detail adjustment.");
+	r_norefresh = ri.Cvar_Get("r_norefresh", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_norefresh, "Bypasses refreshing of the rendered scene.");
+	r_drawentities = ri.Cvar_Get("r_drawentities", "1", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_drawentities, "Draw all world entities.");
+	r_nocull = ri.Cvar_Get("r_nocull", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_nocull, "Draw all culled objects.");
+	r_novis = ri.Cvar_Get("r_novis", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_novis, "Disables usage of PVS.");
+	r_showcluster = ri.Cvar_Get("r_showcluster", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_showcluster, "Shows current cluster index.");
+	r_speeds = ri.Cvar_Get("r_speeds", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(
+		r_speeds, "Prints out various debugging stats from PVS:\n 0: Disabled\n 1: Backend BSP\n 2: Frontend grid "
+				  "culling\n 3: Current view cluster index\n 4: Dynamic lighting\n 5: zFar clipping\n 6: Flares");
+	r_debugSurface = ri.Cvar_Get("r_debugSurface", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_debugSurface, "Backend visual debugging tool for bezier mesh surfaces.");
+	r_nobind = ri.Cvar_Get("r_nobind", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_nobind, "Backend debugging tool: Disables texture binding.");
+	r_showtris = ri.Cvar_Get("r_showtris", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_showtris, "Debugging tool: Wireframe rendering of polygon triangles in the world.");
+	r_shownormals = ri.Cvar_Get("r_shownormals", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_shownormals, "Debugging tool: Show wireframe surface normals.");
+	r_clear = ri.Cvar_Get("r_clear", "0", 0);
+	ri.Cvar_SetDescription(r_clear, "Forces screen buffer clearing every frame, removing any hall of mirrors effect in "
+									"void.\n Use \\r_clearColor to set color.");
+	r_offsetFactor = ri.Cvar_Get("r_offsetFactor", "-2", CVAR_CHEAT | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_offsetFactor, "Offset factor for shaders with polygonOffset stages.");
+	r_offsetUnits = ri.Cvar_Get("r_offsetunits", "-1", CVAR_CHEAT | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_offsetUnits, "Offset units for shaders with polygonOffset stages.");
+	r_drawBuffer = ri.Cvar_Get("r_drawBuffer", "GL_BACK", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_drawBuffer, "Sets which frame buffer to draw into.");
+	r_lockpvs = ri.Cvar_Get("r_lockpvs", "0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(
+		r_lockpvs, "Debugging tool: Locks to current potentially visible set. Useful for testing vis-culling in maps.");
+	r_noportals = ri.Cvar_Get("r_noportals", "0", 0);
+	ri.Cvar_SetDescription(r_noportals, "Disables in-game portals, valid values: 0: Portals enabled\n 1: Portals "
+										"disabled\n 2: Portals and mirrors disabled");
+	r_shadows = ri.Cvar_Get("cg_shadows", "1", 0);
+
+	r_marksOnTriangleMeshes = ri.Cvar_Get("r_marksOnTriangleMeshes", "0", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_marksOnTriangleMeshes, "Enables impact marks on triangle mesh surfaces (ie: MD3 models.) "
+													"Requires impact marks to be enabled in the game code.");
+
+	r_aviMotionJpegQuality = ri.Cvar_Get("r_aviMotionJpegQuality", "100", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_aviMotionJpegQuality, "Controls quality of Jpeg video capture when \\cl_aviMotionJpeg 1.");
+	r_screenshotJpegQuality = ri.Cvar_Get("r_screenshotJpegQuality", "100", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_screenshotJpegQuality, "Controls quality of Jpeg screenshots when using screenshotJpeg.");
+	r_screenshotFormat = ri.Cvar_Get("r_screenshotFormat", "2", CVAR_ARCHIVE);
+	ri.Cvar_SetDescription(r_screenshotFormat, "Selects screenshot format: 0 = TGA, 1 = JPG, 2 = PNG.");
+
+	r_bloom_threshold = ri.Cvar_Get("r_bloom_threshold", "0.6", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_bloom_threshold, "Color level to extract to bloom texture, default is 0.6.");
+
+	r_bloom_threshold_mode = ri.Cvar_Get("r_bloom_threshold_mode", "0", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_bloom_threshold_mode, "Color extraction mode:\n 0: (r|g|b) >= threshold\n 1: (r + g + b ) "
+												   "/ 3 >= threshold\n 2: luma(r, g, b) >= threshold");
+
+	r_bloom_intensity = ri.Cvar_Get("r_bloom_intensity", "0.5", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_bloom_intensity, "Final bloom blend factor, default is 0.5.");
+
+	r_bloom_modulate = ri.Cvar_Get("r_bloom_modulate", "0", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_bloom_modulate,
+						   "Modulate extracted color:\n 0: off (color = color, i.e. no changes)\n 1: by itself (color "
+						   "= color * color)\n 2: by intensity (color = color * luma(color))");
+
+	if (glConfig.vidWidth)
+		return;
+
+	//
+	// latched and archived variables that can only change over a vid_restart
+	//
+	r_allowExtensions = ri.Cvar_Get("r_allowExtensions", "1", CVAR_ARCHIVE_ND | CVAR_LATCH | CVAR_DEVELOPER);
+	ri.Cvar_SetDescription(r_allowExtensions, "Use all of the OpenGL extensions your card is capable of.");
+	r_ext_compressed_textures =
+		ri.Cvar_Get("r_ext_compressed_textures", "0", CVAR_ARCHIVE_ND | CVAR_LATCH | CVAR_DEVELOPER);
+	ri.Cvar_SetDescription(r_ext_compressed_textures, "Enables texture compression.");
+	r_ext_multitexture = ri.Cvar_Get("r_ext_multitexture", "1", CVAR_ARCHIVE_ND | CVAR_LATCH | CVAR_DEVELOPER);
+	ri.Cvar_SetDescription(r_ext_multitexture, "Enables hardware multi-texturing (0: off, 1: on).");
+	r_ext_compiled_vertex_array =
+		ri.Cvar_Get("r_ext_compiled_vertex_array", "1", CVAR_ARCHIVE_ND | CVAR_LATCH | CVAR_DEVELOPER);
+	ri.Cvar_SetDescription(r_ext_compiled_vertex_array, "Enables hardware-compiled vertex array rendering method.");
+	r_ext_texture_env_add = ri.Cvar_Get("r_ext_texture_env_add", "1", CVAR_ARCHIVE_ND | CVAR_LATCH | CVAR_DEVELOPER);
+	ri.Cvar_SetDescription(r_ext_texture_env_add,
+						   "Enables additive blending in multitexturing. Requires \\r_ext_multitexture 1.");
+
+	r_ext_texture_filter_anisotropic =
+		ri.Cvar_Get("r_ext_texture_filter_anisotropic", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_ext_texture_filter_anisotropic, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_ext_texture_filter_anisotropic, "Allow anisotropic filtering.");
+
+	r_ext_max_anisotropy = ri.Cvar_Get("r_ext_max_anisotropy", "8", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_ext_max_anisotropy, 1, INT_MAX, qtrue);
+	ri.Cvar_SetDescription(
+		r_ext_max_anisotropy,
+		"Sets maximum anisotropic level for your graphics driver. Requires \\r_ext_texture_filter_anisotropic.");
+
+	// r_stencilbits = ri.Cvar_Get( "r_stencilbits", "8", CVAR_ARCHIVE_ND | CVAR_LATCH );
+	r_ignorehwgamma = ri.Cvar_Get("r_ignorehwgamma", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_ignorehwgamma, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_ignorehwgamma, "Overrides hardware gamma capabilities.");
+
+	r_showsky = ri.Cvar_Get("r_showsky", "0", CVAR_LATCH);
+	ri.Cvar_SetDescription(r_showsky, "Forces sky in front of all surfaces.");
+	r_device = ri.Cvar_Get("r_device", "-1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_device, -2, INT_MAX, qtrue);
+	ri.Cvar_SetDescription(r_device, "Select physical device to render:\n"
+									 " 0+ - use explicit device index\n"
+									 " -1 - first discrete GPU\n"
+									 " -2 - first integrated GPU");
+	r_device->modified = qfalse;
+
+	r_fbo = ri.Cvar_Get("r_fbo", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(
+		r_fbo, "Use framebuffer objects, enables gamma correction in windowed mode and allows arbitrary video size and "
+			   "screenshot/video capture.\n Required for bloom, HDR rendering, anti-aliasing and greyscale effects.");
+	r_hdr = ri.Cvar_Get("r_hdr", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_hdr,
+						   "Enables high dynamic range frame buffer texture format. Requires \\r_fbo 1.\n -1: 4-bit, "
+						   "for testing purposes, heavy color banding, might not work on all systems\n  0: 8 bit, "
+						   "default, moderate color banding with multi-stage shaders\n  1: RGBA16F floating-point HDR "
+						   "(falls back to UNORM if unsupported)\n");
+	r_bloom = ri.Cvar_Get("r_bloom", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_bloom, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_bloom, "Enables bloom post-processing effect. Requires \\r_fbo 1.");
+
+	r_ext_multisample = ri.Cvar_Get("r_ext_multisample", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_ext_multisample, 0, 64, qtrue);
+	ri.Cvar_SetDescription(r_ext_multisample,
+						   "For anti-aliasing geometry edges, valid values: 0|2|4|6|8. Requires \\r_fbo 1.");
+
+	r_ext_framebuffer_multisample = ri.Cvar_Get("r_ext_framebuffer_multisample", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_ext_framebuffer_multisample, 0, 64, qtrue);
+	ri.Cvar_SetDescription(r_ext_framebuffer_multisample,
+						   "Alias for \\r_ext_multisample (GL2 UI compatibility). Requires \\r_fbo 1.");
+
+	r_baseNormalX = ri.Cvar_Get("r_baseNormalX", "1.0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_baseNormalX, "Default normal map X scale.");
+	r_baseNormalY = ri.Cvar_Get("r_baseNormalY", "1.0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_baseNormalY, "Default normal map Y scale.");
+	r_baseParallax = ri.Cvar_Get("r_baseParallax", "0.05", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_baseParallax, "Default parallax mapping depth.");
+	r_baseSpecular = ri.Cvar_Get("r_baseSpecular", "0.04", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_baseSpecular, "Default specular reflectance.");
+	r_baseGloss = ri.Cvar_Get("r_baseGloss", "0.3", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_baseGloss, "Default specular gloss.");
+	r_parallaxMapping = ri.Cvar_Get("r_parallaxMapping", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_parallaxMapping, 0, 2, qtrue);
+	ri.Cvar_SetDescription(r_parallaxMapping, "Enable parallax mapping for materials (0: off, 1: POM, 2: Relief).");
+	r_parallaxMapOffset = ri.Cvar_Get("r_parallaxMapOffset", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_parallaxMapOffset, "Parallax mapping height offset.");
+	r_parallaxMapShadows = ri.Cvar_Get("r_parallaxMapShadows", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_parallaxMapShadows, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_parallaxMapShadows, "Enable self-shadowing on parallax mapped surfaces.");
+	r_normalMapping = ri.Cvar_Get("r_normalMapping", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_normalMapping, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_normalMapping, "Enable normal mapping for materials.");
+	r_specularMapping = ri.Cvar_Get("r_specularMapping", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_specularMapping, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_specularMapping, "Enable specular mapping for materials.");
+	r_deluxeMapping = ri.Cvar_Get("r_deluxeMapping", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_deluxeMapping, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_deluxeMapping, "Enable deluxe mapping when BSP provides deluxemaps.");
+	r_deluxeSpecular = ri.Cvar_Get("r_deluxeSpecular", "0.3", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_deluxeSpecular, "Specular reflection strength from deluxemap/dynamic lights.");
+	r_glossType = ri.Cvar_Get("r_glossType", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_glossType, 0, 3, qtrue);
+	ri.Cvar_SetDescription(r_glossType, "Specular gloss type: 0: Gloss, 1: Smoothness, 2: Roughness, 3: Shininess.");
+	r_floatLightmap = ri.Cvar_Get("r_floatLightmap", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_floatLightmap, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_floatLightmap, "Use RGBA16F floating-point lightmaps when enabled.");
+	r_genNormalMaps = ri.Cvar_Get("r_genNormalMaps", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_genNormalMaps, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_genNormalMaps, "Generate Sobel normal maps automatically from diffuse textures.");
+	r_imageUpsample = ri.Cvar_Get("r_imageUpsample", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_imageUpsample, 0, 3, qtrue);
+	ri.Cvar_SetDescription(r_imageUpsample, "Upsample diffuse/material textures by 2^n using FCBI interpolation.");
+	r_imageUpsampleMaxSize = ri.Cvar_Get("r_imageUpsampleMaxSize", "1024", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_imageUpsampleMaxSize, "Maximum texture dimension when using \\r_imageUpsample.");
+	r_imageUpsampleType = ri.Cvar_Get("r_imageUpsampleType", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_imageUpsampleType, 0, 2, qtrue);
+	ri.Cvar_SetDescription(r_imageUpsampleType, "Upsample interpolation type: 0: linear, 1: quick FCBI, 2: full FCBI.");
+	r_pbr = ri.Cvar_Get("r_pbr", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_pbr, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_pbr, "Enable physically based rendering material interpretation.");
+
+	r_depthPrepass = ri.Cvar_Get("r_depthPrepass", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_CheckRange(r_depthPrepass, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_depthPrepass, "Enable depth-only prepass before main scene rendering.");
+	r_sunShadows = ri.Cvar_Get("r_sunShadows", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_sunShadows, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_sunShadows, "Enable cascaded sun shadow mapping.");
+	r_sunlightMode = ri.Cvar_Get("r_sunlightMode", "2", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_sunlightMode, 0, 2, qtrue);
+	ri.Cvar_SetDescription(r_sunlightMode, "Sunlight mode: 0: off, 1: modulate shadows, 2: primary sun + shadows.");
+	r_shadowFilter = ri.Cvar_Get("r_shadowFilter", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_shadowFilter, 0, 2, qtrue);
+	ri.Cvar_SetDescription(r_shadowFilter, "Shadow map PCF quality (0: none, 1: 3-tap, 2: 9-tap).");
+	r_shadowBlur = ri.Cvar_Get("r_shadowBlur", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_shadowBlur, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_shadowBlur, "Enable depth-aware bilateral blur on screen shadow mask.");
+	r_shadowMapSize = ri.Cvar_Get("r_shadowMapSize", "1024", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_shadowMapSize, 256, 4096, qtrue);
+	ri.Cvar_SetDescription(r_shadowMapSize, "Resolution of each cascaded sun shadow map.");
+	r_shadowCascadeZNear = ri.Cvar_Get("r_shadowCascadeZNear", "8", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_shadowCascadeZNear, "Near plane for sun shadow cascades.");
+	r_shadowCascadeZFar = ri.Cvar_Get("r_shadowCascadeZFar", "1024", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_shadowCascadeZFar, "Far plane for sun shadow cascades.");
+	r_shadowCascadeZBias = ri.Cvar_Get("r_shadowCascadeZBias", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_SetDescription(r_shadowCascadeZBias, "Z bias between sun shadow cascades.");
+	r_forceSun = ri.Cvar_Get("r_forceSun", "0", CVAR_CHEAT);
+	ri.Cvar_CheckRange(r_forceSun, 0, 2, qtrue);
+	ri.Cvar_SetDescription(r_forceSun, "Force dynamic sun shadows (1: map sun, 2: rotating sun).");
+	r_forceSunLightScale = ri.Cvar_Get("r_forceSunLightScale", "1.0", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_forceSunLightScale, "Scale factor for forced sun direct light.");
+	r_forceSunAmbientScale = ri.Cvar_Get("r_forceSunAmbientScale", "0.5", CVAR_CHEAT);
+	ri.Cvar_SetDescription(r_forceSunAmbientScale, "Scale factor for forced sun ambient light.");
+	r_pshadowDist = ri.Cvar_Get("r_pshadowDist", "128", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_pshadowDist, "Maximum projection distance for entity projected shadows.");
+
+	r_postProcess = ri.Cvar_Get("r_postProcess", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_postProcess, "Enable HDR post-processing.");
+	r_toneMap = ri.Cvar_Get("r_toneMap", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_toneMap, "Enable filmic tone mapping (requires r_hdr 1 and r_postProcess 1).");
+	r_forceToneMap = ri.Cvar_Get("r_forceToneMap", "0", CVAR_CHEAT);
+	r_forceToneMapMin = ri.Cvar_Get("r_forceToneMapMin", "-8.0", CVAR_CHEAT);
+	r_forceToneMapAvg = ri.Cvar_Get("r_forceToneMapAvg", "-2.0", CVAR_CHEAT);
+	r_forceToneMapMax = ri.Cvar_Get("r_forceToneMapMax", "0.0", CVAR_CHEAT);
+	r_autoExposure = ri.Cvar_Get("r_autoExposure", "1", CVAR_ARCHIVE_ND);
+	ri.Cvar_SetDescription(r_autoExposure, "Enable automatic exposure adaptation.");
+	r_forceAutoExposure = ri.Cvar_Get("r_forceAutoExposure", "0", CVAR_CHEAT);
+	r_forceAutoExposureMin = ri.Cvar_Get("r_forceAutoExposureMin", "-2.0", CVAR_CHEAT);
+	r_forceAutoExposureMax = ri.Cvar_Get("r_forceAutoExposureMax", "2.0", CVAR_CHEAT);
+	r_cameraExposure = ri.Cvar_Get("r_cameraExposure", "1", CVAR_CHEAT);
+	r_ssao = ri.Cvar_Get("r_ssao", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_ssao, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_ssao, "Enable screen-space ambient occlusion.");
+	r_drawSunRays = ri.Cvar_Get("r_drawSunRays", "1", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_drawSunRays, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_drawSunRays, "Enable dynamic screen-space sun rays.");
+	r_cubeMapping = ri.Cvar_Get("r_cubeMapping", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_cubeMapping, 0, 2, qtrue);
+	ri.Cvar_SetDescription(r_cubeMapping, "Enable environment cubemap reflections.");
+	r_cubemapSize = ri.Cvar_Get("r_cubemapSize", "128", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_cubemapSize, 32, 512, qtrue);
+
+	r_ext_supersample = ri.Cvar_Get("r_ext_supersample", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_ext_supersample, 0, 1, qtrue);
+	ri.Cvar_SetDescription(r_ext_supersample, "Super-sample anti-aliasing, requires \\r_fbo 1.");
+#if 0
+	r_ext_alpha_to_coverage = ri.Cvar_Get( "r_ext_alpha_to_coverage", "0", CVAR_ARCHIVE_ND | CVAR_LATCH );
+	ri.Cvar_CheckRange( r_ext_alpha_to_coverage, 0, 1, qtrue );
+	ri.Cvar_SetDescription( r_ext_alpha_to_coverage, "Enables alpha-to-coverage multisampling, requires \\r_fbo 1." );
+#endif
+
+	r_renderWidth = ri.Cvar_Get("r_renderWidth", "800", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_renderWidth, 96, INT_MAX, qtrue);
+	ri.Cvar_SetDescription(r_renderWidth, "Video width to render to when \\r_renderScale > 0.");
+	r_renderHeight = ri.Cvar_Get("r_renderHeight", "600", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_renderHeight, 72, INT_MAX, qtrue);
+	ri.Cvar_SetDescription(r_renderHeight, "Video height to render to when \\r_renderScale > 0.");
+
+	r_renderScale = ri.Cvar_Get("r_renderScale", "0", CVAR_ARCHIVE_ND | CVAR_LATCH);
+	ri.Cvar_CheckRange(r_renderScale, 0, 4, qtrue);
+	ri.Cvar_SetDescription(r_renderScale, "Scaling mode to be used with custom render resolution:\n"
+										  " 0 - disabled\n"
+										  " 1 - nearest filtering, stretch to full size\n"
+										  " 2 - nearest filtering, preserve aspect ratio (black bars on sides)\n"
+										  " 3 - linear filtering, stretch to full size\n"
+										  " 4 - linear filtering, preserve aspect ratio (black bars on sides)\n");
+}
+
+#define EPSILON 1e-6f
+
+/*
+===============
+R_Init
+===============
+*/
+void R_Init(void) {
 	int i;
+	byte *ptr;
 
 	ri.Printf(PRINT_ALL, "----- R_Init -----\n");
 
 	// clear all our internal state
-	memset(&tr, 0, sizeof(tr));
-	memset(&tess, 0, sizeof(tess));
-	memset(&backEnd, 0, sizeof(backEnd));
+	Com_Memset(&tr, 0, sizeof(tr));
+	tr.sunShadowScale = 0.5f;
+	tr.toneMinAvgMaxLevel[0] = -8.0f;
+	tr.toneMinAvgMaxLevel[1] = -2.0f;
+	tr.toneMinAvgMaxLevel[2] = 0.0f;
+	tr.autoExposureMinMax[0] = -2.0f;
+	tr.autoExposureMinMax[1] = 2.0f;
+	Com_Memset(&backEnd, 0, sizeof(backEnd));
+	Com_Memset(&tess, 0, sizeof(tess));
+	Com_Memset(&glState, 0, sizeof(glState));
 
 	if ((intptr_t)tess.xyz & 15) {
-		ri.Printf(PRINT_ALL, "WARNING: tess.xyz not 16 byte aligned\n");
+		ri.Printf(PRINT_WARNING, "tess.xyz not 16 byte aligned\n");
 	}
+	Com_Memset(tess.constantColor255, 255, sizeof(tess.constantColor255));
 
 	//
 	// init function tables
 	//
 	for (i = 0; i < FUNCTABLE_SIZE; i++) {
-		tr.sinTable[i] = sin(DEG2RAD(i * 360.0f / ((float)(FUNCTABLE_SIZE - 1))));
+		tr.sinTable[i] = sin(DEG2RAD(i * 360.0f / FUNCTABLE_SIZE) + 0.0001f);
 		tr.squareTable[i] = (i < FUNCTABLE_SIZE / 2) ? 1.0f : -1.0f;
-		tr.sawToothTable[i] = (float)i / FUNCTABLE_SIZE;
+		if (i == 0) {
+			tr.sawToothTable[i] = EPSILON;
+		} else {
+			tr.sawToothTable[i] = (float)i / FUNCTABLE_SIZE;
+		}
 		tr.inverseSawToothTable[i] = 1.0f - tr.sawToothTable[i];
-
 		if (i < FUNCTABLE_SIZE / 2) {
 			if (i < FUNCTABLE_SIZE / 4) {
-				tr.triangleTable[i] = (float)i / (FUNCTABLE_SIZE / 4);
+				if (i == 0) {
+					tr.triangleTable[i] = EPSILON;
+				} else {
+					tr.triangleTable[i] = (float)i / (FUNCTABLE_SIZE / 4);
+				}
 			} else {
 				tr.triangleTable[i] = 1.0f - tr.triangleTable[i - FUNCTABLE_SIZE / 4];
 			}
@@ -73,103 +1580,99 @@ static void R_Init(void) {
 		}
 	}
 
-	R_InitDisplayResolution();
-
 	R_InitFogTable();
 
 	R_NoiseInit();
 
 	R_Register();
 
-	// make sure all the commands added here are also
-	// removed in R_Shutdown
-	ri.Cmd_AddCommand("modellist", R_Modellist_f);
-	ri.Cmd_AddCommand("screenshot", R_ScreenShot_f);
-	ri.Cmd_AddCommand("shaderlist", R_ShaderList_f);
-	ri.Cmd_AddCommand("skinlist", R_SkinList_f);
+	max_polys = r_maxpolys->integer;
+	max_polyverts = r_maxpolyverts->integer;
 
-	ri.Cmd_AddCommand("vkinfo", vulkanInfo_f);
-	ri.Cmd_AddCommand("minimize", vk_minimizeWindow);
-	ri.Cmd_AddCommand("pipelineList", R_PipelineList_f);
-	ri.Cmd_AddCommand("gpuMem", gpuMemUsageInfo_f);
+	ptr =
+		ri.Hunk_Alloc(sizeof(*backEndData) + sizeof(srfPoly_t) * max_polys + sizeof(polyVert_t) * max_polyverts, h_low);
+	backEndData = (backEndData_t *)ptr;
+	backEndData->polys = (srfPoly_t *)((char *)ptr + sizeof(*backEndData));
+	backEndData->polyVerts = (polyVert_t *)((char *)ptr + sizeof(*backEndData) + sizeof(srfPoly_t) * max_polys);
 
-	R_InitScene();
+	R_InitNextFrame();
 
-	R_glConfigInit();
-
-	// VULKAN
-	if (!isVKinitialied()) {
-		vk_initialize();
-
-		// print info
-		vulkanInfo_f();
-	}
+	InitOpenGL();
 
 	R_InitImages();
+
+	VarInfo();
+
+	vk_create_pipelines();
+
 	R_InitShaders();
+
 	R_InitSkins();
+
 	R_ModelInit();
+
 	R_InitFreeType();
 
-	ri.Printf(PRINT_ALL, "----- R_Init finished -----\n");
+
+	ri.Printf(PRINT_ALL, "----- finished R_Init -----\n");
 }
 
-void RE_Shutdown(qboolean destroyWindow) {
-	if (!isVKinitialied()) {
-		return;
-	}
-	ri.Printf(PRINT_ALL, "\nRE_Shutdown( %i )\n", destroyWindow);
+/*
+===============
+RE_Shutdown
+===============
+*/
+static void RE_Shutdown(qboolean destroyWindow) {
+	refShutdownCode_t code = destroyWindow ? REF_UNLOAD_DLL : REF_KEEP_CONTEXT;
+	// if ( code == REF_KEEP_CONTEXT ) {
+	//	if ( ( ri.Milliseconds() - gls.initTime ) > 48 * 3600 * 1000 ) {
+	//		code = REF_KEEP_WINDOW; // destroy context
+	//	}
+	// }
+	ri.Printf(PRINT_ALL, "RE_Shutdown( %i )\n", code);
 
 	ri.Cmd_RemoveCommand("modellist");
+	ri.Cmd_RemoveCommand("screenshotBMP");
+	ri.Cmd_RemoveCommand("screenshotPNG");
+	ri.Cmd_RemoveCommand("screenshotJPEG");
 	ri.Cmd_RemoveCommand("screenshot");
+	ri.Cmd_RemoveCommand("imagelist");
 	ri.Cmd_RemoveCommand("shaderlist");
 	ri.Cmd_RemoveCommand("skinlist");
-
+	ri.Cmd_RemoveCommand("gfxinfo");
+	ri.Cmd_RemoveCommand("shaderstate");
 	ri.Cmd_RemoveCommand("vkinfo");
-	ri.Cmd_RemoveCommand("minimize");
-	ri.Cmd_RemoveCommand("pipelineList");
-	ri.Cmd_RemoveCommand("gpuMem");
+	ri.Cmd_RemoveCommand("exportCubemaps");
+
+	if (vk.device != VK_NULL_HANDLE) {
+		vk_wait_idle();
+	}
+	R_DeleteTextures();
+
+	if (vk.device != VK_NULL_HANDLE) {
+		vk_release_resources();
+	}
 
 	R_DoneFreeType();
 
-	// VULKAN
-	// Releases vulkan resources allocated during program execution.
-	// This effectively puts vulkan subsystem into initial state
-	// (the state we have after vk_initialize call).
-
-	// contains vulkan resources/state, reinitialized on a map change.
-
-	vk_destroyShaderStagePipeline();
-
-	vk_resetGeometryBuffer();
-
-	if (tr.registered) {
-		vk_destroyImageRes();
-		tr.registered = qfalse;
+	if (r_device && r_device->modified) {
+		code = REF_UNLOAD_DLL;
 	}
 
-	if (destroyWindow) {
-		vk_shutdown();
-		vk_destroyWindow();
+	// shut down platform specific OpenGL/Vulkan stuff
+	if (code != REF_KEEP_CONTEXT) {
+		vk_shutdown(code);
 
-		// It is cleared not for renderer_vulkan,
-		// but fot rendergl1, renderergl2 to create the window
-		R_glConfigClear();
+		Com_Memset(&glState, 0, sizeof(glState));
+
+		if (code != REF_KEEP_WINDOW) {
+			VKimp_Shutdown();
+			Com_Memset(&glConfig, 0, sizeof(glConfig));
+		}
 	}
-}
 
-void RE_BeginRegistration(glconfig_t *pGlCfg) {
-	R_Init();
-
-	R_GetGlConfig(pGlCfg);
-
-	tr.viewCluster = -1; // force markleafs to regenerate
-
-	RE_ClearScene();
-
-	tr.registered = qtrue;
-
-	ri.Printf(PRINT_ALL, "RE_BeginRegistration finished.\n");
+	tr.registered = qfalse;
+	tr.inited = qfalse;
 }
 
 /*
@@ -179,8 +1682,60 @@ RE_EndRegistration
 Touch all images to make sure they are resident
 =============
 */
-void RE_EndRegistration(void) {
-	if (tr.registered) {
-		R_IssueRenderCommands(qfalse);
-	}
+static void RE_EndRegistration(void) {
+	vk_wait_idle();
+	// command buffer is not in recording state at this stage
+	// so we can't issue RB_ShowImages() there
+}
+
+/*
+@@@@@@@@@@@@@@@@@@@@@
+GetRefAPI
+@@@@@@@@@@@@@@@@@@@@@
+*/
+refexport_t *R_Export(void) {
+	static refexport_t re;
+
+	// the RE_ functions are Renderer Entry points
+
+	re.Shutdown = RE_Shutdown;
+
+	re.BeginRegistration = RE_BeginRegistration;
+	re.RegisterModel = RE_RegisterModel;
+	re.RegisterSkin = RE_RegisterSkin;
+	re.RegisterShader = RE_RegisterShader;
+	re.RegisterShaderNoMip = RE_RegisterShaderNoMip;
+	re.LoadWorld = RE_LoadWorldMap;
+	re.SetWorldVisData = RE_SetWorldVisData;
+	re.EndRegistration = RE_EndRegistration;
+
+	re.BeginFrame = RE_BeginFrame;
+	re.EndFrame = RE_EndFrame;
+
+	re.MarkFragments = R_MarkFragments;
+	re.LerpTag = R_LerpTag;
+	re.ModelBounds = R_ModelBounds;
+
+	re.ClearScene = RE_ClearScene;
+	re.AddRefEntityToScene = RE_AddRefEntityToScene;
+	re.AddPolyToScene = RE_AddPolyToScene;
+	re.LightForPoint = R_LightForPoint;
+	re.AddLightToScene = RE_AddLightToScene;
+	re.AddAdditiveLightToScene = RE_AddAdditiveLightToScene;
+
+	re.RenderScene = RE_RenderScene;
+
+	re.SetColor = RE_SetColor;
+	re.DrawStretchPic = RE_StretchPic;
+	re.DrawStretchRaw = RE_StretchRaw;
+	re.UploadCinematic = RE_UploadCinematic;
+
+	re.RegisterFont = RE_RegisterFont;
+	re.RemapShader = RE_RemapShader;
+	re.GetEntityToken = RE_GetEntityToken;
+	re.inPVS = R_inPVS;
+
+	re.TakeVideoFrame = RE_TakeVideoFrame;
+
+	return &re;
 }

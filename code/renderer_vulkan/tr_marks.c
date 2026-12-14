@@ -15,16 +15,14 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
-along with Foobar; if not, write to the Free Software
+along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 // tr_marks.c -- polygon projection on the world polygons
 
-#include "matrix_multiplication.h"
-#include "tr_globals.h"
 #include "tr_local.h"
-#include "render_export.h"
+// #include "assert.h"
 
 #define MAX_VERTS_ON_POLY 64
 
@@ -57,6 +55,8 @@ static void R_ChopPolyBehindPlane(int numInPoints, vec3_t inPoints[MAX_VERTS_ON_
 	}
 
 	counts[0] = counts[1] = counts[2] = 0;
+	dists[0] = 0.0;
+	sides[0] = 0;
 
 	// determine sides for each point
 	for (i = 0; i < numInPoints; i++) {
@@ -82,7 +82,7 @@ static void R_ChopPolyBehindPlane(int numInPoints, vec3_t inPoints[MAX_VERTS_ON_
 	}
 	if (!counts[1]) {
 		*numOutPoints = numInPoints;
-		memcpy(outPoints, inPoints, numInPoints * sizeof(vec3_t));
+		Com_Memcpy(outPoints, inPoints, numInPoints * sizeof(vec3_t));
 		return;
 	}
 
@@ -132,14 +132,14 @@ R_BoxSurfaces_r
 
 =================
 */
-static void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType_t **list, int listsize, int *listlength,
-					 vec3_t dir) {
+static void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType_t **list, int listsize,
+							int *listlength, vec3_t dir) {
 
 	int s, c;
 	msurface_t *surf, **mark;
 
 	// do the tail recursion in a loop
-	while (node->contents == -1) {
+	while (node->contents == CONTENTS_NODE) {
 		s = BoxOnPlaneSide(mins, maxs, node->plane);
 		if (s == 1) {
 			node = node->children[0];
@@ -175,7 +175,7 @@ static void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType
 				// don't add faces that make sharp angles with the projection direction
 				surf->viewCount = tr.viewCount;
 			}
-		} else if (*(surfaceType_t *)(surf->data) != SF_GRID)
+		} else if (*(surfaceType_t *)(surf->data) != SF_GRID && *(surfaceType_t *)(surf->data) != SF_TRIANGLES)
 			surf->viewCount = tr.viewCount;
 		// check the viewCount because the surface may have
 		// already been added if it spans multiple leafs
@@ -194,10 +194,10 @@ R_AddMarkFragments
 
 =================
 */
-static void R_AddMarkFragments(int numClipPoints, vec3_t clipPoints[2][MAX_VERTS_ON_POLY], int numPlanes, vec3_t *normals,
-						float *dists, int maxPoints, vec3_t pointBuffer, int maxFragments,
-						markFragment_t *fragmentBuffer, int *returnedPoints, int *returnedFragments, vec3_t mins,
-						vec3_t maxs) {
+static void R_AddMarkFragments(int numClipPoints, vec3_t clipPoints[2][MAX_VERTS_ON_POLY], int numPlanes,
+							   vec3_t *normals, float *dists, int maxPoints, vec3_t pointBuffer, int maxFragments,
+							   markFragment_t *fragmentBuffer, int *returnedPoints, int *returnedFragments, vec3_t mins,
+							   vec3_t maxs) {
 	int pingPong, i;
 	markFragment_t *mf;
 
@@ -238,14 +238,20 @@ static void R_AddMarkFragments(int numClipPoints, vec3_t clipPoints[2][MAX_VERTS
 	mf = fragmentBuffer + (*returnedFragments);
 	mf->firstPoint = (*returnedPoints);
 	mf->numPoints = numClipPoints;
-	memcpy(pointBuffer + (*returnedPoints) * 3, clipPoints[pingPong], numClipPoints * sizeof(vec3_t));
+	Com_Memcpy(pointBuffer + (*returnedPoints) * 3, clipPoints[pingPong], numClipPoints * sizeof(vec3_t));
 
 	(*returnedPoints) += numClipPoints;
 	(*returnedFragments)++;
 }
 
-int RE_MarkFragments(int numPoints, const vec3_t *points, const vec3_t projection, int maxPoints, vec3_t pointBuffer,
-					 int maxFragments, markFragment_t *fragmentBuffer) {
+/*
+=================
+R_MarkFragments
+
+=================
+*/
+int R_MarkFragments(int numPoints, const vec3_t *points, const vec3_t projection, int maxPoints, vec3_t pointBuffer,
+					int maxFragments, markFragment_t *fragmentBuffer) {
 	int numsurfaces, numPlanes;
 	int i, j, k, m, n;
 	surfaceType_t *surfaces[64];
@@ -257,13 +263,16 @@ int RE_MarkFragments(int numPoints, const vec3_t *points, const vec3_t projectio
 	vec3_t clipPoints[2][MAX_VERTS_ON_POLY];
 	int numClipPoints;
 	float *v;
-	srfSurfaceFace_t *surf;
 	srfGridMesh_t *cv;
 	drawVert_t *dv;
 	vec3_t normal;
 	vec3_t projectionDir;
 	vec3_t v1, v2;
 	int *indexes;
+
+	if (numPoints <= 0) {
+		return 0;
+	}
 
 	// increment view count for double check prevention
 	tr.viewCount++;
@@ -291,7 +300,7 @@ int RE_MarkFragments(int numPoints, const vec3_t *points, const vec3_t projectio
 		VectorAdd(points[i], projection, v2);
 		VectorSubtract(points[i], v2, v2);
 		CrossProduct(v1, v2, normals[i]);
-		VectorNorm(normals[i]);
+		VectorNormalizeFast(normals[i]);
 		dists[i] = DotProduct(normals[i], points[i]);
 	}
 	// add near and far clipping planes for projection
@@ -352,7 +361,7 @@ int RE_MarkFragments(int numPoints, const vec3_t *points, const vec3_t projectio
 					VectorSubtract(clipPoints[0][0], clipPoints[0][1], v1);
 					VectorSubtract(clipPoints[0][2], clipPoints[0][1], v2);
 					CrossProduct(v1, v2, normal);
-					VectorNorm(normal);
+					VectorNormalizeFast(normal);
 					if (DotProduct(normal, projectionDir) < -0.1) {
 						// add the fragments of this triangle
 						R_AddMarkFragments(numClipPoints, clipPoints, numPlanes, normals, dists, maxPoints, pointBuffer,
@@ -374,7 +383,7 @@ int RE_MarkFragments(int numPoints, const vec3_t *points, const vec3_t projectio
 					VectorSubtract(clipPoints[0][0], clipPoints[0][1], v1);
 					VectorSubtract(clipPoints[0][2], clipPoints[0][1], v2);
 					CrossProduct(v1, v2, normal);
-					VectorNorm(normal);
+					VectorNormalizeFast(normal);
 					if (DotProduct(normal, projectionDir) < -0.05) {
 						// add the fragments of this triangle
 						R_AddMarkFragments(numClipPoints, clipPoints, numPlanes, normals, dists, maxPoints, pointBuffer,
@@ -389,26 +398,20 @@ int RE_MarkFragments(int numPoints, const vec3_t *points, const vec3_t projectio
 			}
 		} else if (*surfaces[i] == SF_FACE) {
 
-			surf = (srfSurfaceFace_t *)surfaces[i];
+			srfSurfaceFace_t *surf = (srfSurfaceFace_t *)surfaces[i];
+
 			// check the normal of this face
 			if (DotProduct(surf->plane.normal, projectionDir) > -0.5) {
 				continue;
 			}
 
-			/*
-			VectorSubtract(clipPoints[0][0], clipPoints[0][1], v1);
-			VectorSubtract(clipPoints[0][2], clipPoints[0][1], v2);
-			CrossProduct(v1, v2, normal);
-			VectorNormalize(normal);
-			if (DotProduct(normal, projectionDir) > -0.5) continue;
-			*/
 			indexes = (int *)((byte *)surf + surf->ofsIndices);
 			for (k = 0; k < surf->numIndices; k += 3) {
 				for (j = 0; j < 3; j++) {
-					v = surf->points[0] + VERTEXSIZE * indexes[k + j];
-					;
+					v = &surf->points[0][0] + VERTEXSIZE * indexes[k + j];
 					VectorMA(v, MARKER_OFFSET, surf->plane.normal, clipPoints[0][j]);
 				}
+
 				// add the fragments of this face
 				R_AddMarkFragments(3, clipPoints, numPlanes, normals, dists, maxPoints, pointBuffer, maxFragments,
 								   fragmentBuffer, &returnedPoints, &returnedFragments, mins, maxs);
@@ -416,13 +419,23 @@ int RE_MarkFragments(int numPoints, const vec3_t *points, const vec3_t projectio
 					return returnedFragments; // not enough space for more fragments
 				}
 			}
-			continue;
-		} else {
-			// ignore all other world surfaces
-			// might be cool to also project polygons on a triangle soup
-			// however this will probably create huge amounts of extra polys
-			// even more than the projection onto curves
-			continue;
+		} else if (*surfaces[i] == SF_TRIANGLES && r_marksOnTriangleMeshes->integer) {
+
+			srfTriangles_t *surf = (srfTriangles_t *)surfaces[i];
+
+			for (k = 0; k < surf->numIndexes; k += 3) {
+				for (j = 0; j < 3; j++) {
+					v = surf->verts[surf->indexes[k + j]].xyz;
+					VectorMA(v, MARKER_OFFSET, surf->verts[surf->indexes[k + j]].normal, clipPoints[0][j]);
+				}
+
+				// add the fragments of this face
+				R_AddMarkFragments(3, clipPoints, numPlanes, normals, dists, maxPoints, pointBuffer, maxFragments,
+								   fragmentBuffer, &returnedPoints, &returnedFragments, mins, maxs);
+				if (returnedFragments == maxFragments) {
+					return returnedFragments; // not enough space for more fragments
+				}
+			}
 		}
 	}
 	return returnedFragments;

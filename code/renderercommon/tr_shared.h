@@ -22,6 +22,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #ifndef TR_SHARED_H
 #define TR_SHARED_H
 
+#include "../qcommon/q_shared.h"
+
 #define MAX_LEVELSHOTS 3
 
 typedef enum {
@@ -41,5 +43,23 @@ typedef struct {
 } screenshotCommand_t;
 
 void R_ScreenshotFilename(int lastNumber, char *fileName, int size, const char *ext);
+
+typedef enum {
+	SHADER_SUN_NONE,
+	SHADER_SUN,
+	SHADER_SUN_EXT,
+	SHADER_SUN_GL2
+} shaderSunType_t;
+
+typedef struct {
+	shaderSunType_t type;
+	vec3_t direction;
+	vec3_t light;
+	float shadowScale;
+	qboolean hasShadowScale;
+} shaderSun_t;
+
+qboolean R_ParseShaderSun(const char *keyword, const char **text, shaderSun_t *sun);
+void R_SetMapSunDirection(const shaderSun_t *sun);
 
 #endif
