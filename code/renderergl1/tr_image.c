@@ -1149,7 +1149,7 @@ static void WiiU_PicStore(const char *n, byte **pic, int *w, int *h, imgFlags_t 
 	int cw = *w, ch = *h, hasA = 0; byte *src = *pic; size_t px, sz, k; unsigned int i; wiiu_pic_cache_t *e;
 	(void)flags;
 	if (!src || cw <= 0 || ch <= 0) return;
-	int maxDim = (!Q_stricmpn(n, "menu/bg/", 8)) ? 1024 : (!Q_stricmpn(n, "env/", 4) ? 512 : 256);
+	int maxDim = (!Q_stricmpn(n, "menu/", 5)) ? 1024 : (!Q_stricmpn(n, "env/", 4) ? 512 : 256);
 	while (cw > maxDim || ch > maxDim) {
 		int nw = cw >> 1, nh = ch >> 1, x, y; byte *dst = (nw > 0 && nh > 0) ? ri.Malloc(nw * nh * 4) : NULL;
 		if (!dst) break;

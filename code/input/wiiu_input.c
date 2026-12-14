@@ -1168,10 +1168,15 @@ void IN_Init(void *windowData)
     SetDefaultBind(K_PAD0_RIGHTSTICK_CLICK, "+scores");
     SetDefaultBind(K_PAD0_BACK,             "+scores");       /* Minus */
 #endif
-    SetDefaultBind(K_PAD0_DPAD_UP,          "weapnext");
-    SetDefaultBind(K_PAD0_DPAD_DOWN,        "weapprev");
-    SetDefaultBind(K_PAD0_DPAD_LEFT,        "weapprev");
-    SetDefaultBind(K_PAD0_DPAD_RIGHT,       "weapnext");
+    SetDefaultBind(K_PAD0_DPAD_UP,          "+voiprecord");
+    SetDefaultBind(K_PAD0_DPAD_DOWN,        "wop_music");
+    SetDefaultBind(K_PAD0_DPAD_LEFT,        "ui_help item");
+    SetDefaultBind(K_PAD0_DPAD_RIGHT,       "ui_help gametype");
+    /* Migrate legacy duplicate weapon-cycle DPAD binds in existing wopconfig.cfg */
+    if (!Q_stricmp(Key_GetBinding(K_PAD0_DPAD_UP), "weapnext")) Key_SetBinding(K_PAD0_DPAD_UP, "+voiprecord");
+    if (!Q_stricmp(Key_GetBinding(K_PAD0_DPAD_DOWN), "weapprev")) Key_SetBinding(K_PAD0_DPAD_DOWN, "wop_music");
+    if (!Q_stricmp(Key_GetBinding(K_PAD0_DPAD_LEFT), "weapprev")) Key_SetBinding(K_PAD0_DPAD_LEFT, "ui_help item");
+    if (!Q_stricmp(Key_GetBinding(K_PAD0_DPAD_RIGHT), "weapnext")) Key_SetBinding(K_PAD0_DPAD_RIGHT, "ui_help gametype");
 
     /* Joystick axis cvars set on the command line in wiiu_main.c. */
     Cvar_SetSafe("in_joystick", "1");
