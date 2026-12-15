@@ -20,14 +20,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 
-#if !defined(__WIIU__) && !defined(__PS5__)
+#if !defined(__WIIU__) && !defined(__PS5__) && !defined(__PS4__)
 #include "SDL_thread.h"
 #endif
 #include "server.h"
 #include "sv_discord.h"
 #include "sv_http.h"
 
-#if !defined(__WIIU__) && !defined(__PS5__)
+#if !defined(__WIIU__) && !defined(__PS5__) && !defined(__PS4__)
 #ifdef USE_LOCAL_HEADERS
 #include "SDL.h"
 #else
@@ -744,7 +744,7 @@ void SV_Init(void) {
 	Cvar_Get("sv_cheats", "1", CVAR_SYSTEMINFO | CVAR_ROM);
 	sv_serverid = Cvar_Get("sv_serverid", "0", CVAR_SYSTEMINFO | CVAR_ROM);
 	sv_pure = Cvar_Get("sv_pure", "1", CVAR_SYSTEMINFO);
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	Cvar_Set("sv_pure", "0");
 #endif
 #ifdef USE_VOIP

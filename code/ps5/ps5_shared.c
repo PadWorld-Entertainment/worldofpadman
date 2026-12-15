@@ -93,6 +93,13 @@ Sys_RandomBytes
 */
 qboolean Sys_RandomBytes( byte *string, int len )
 {
+#if defined(__PS4__) || defined(__ORBIS__)
+	struct timeval tv;
+	gettimeofday(&tv, NULL);
+	uint32_t s = (uint32_t)(tv.tv_sec ^ tv.tv_usec ^ (uintptr_t)string);
+	for (int i = 0; i < len; i++) { s = s * 1664525u + 1013904223u; string[i] = (byte)(s >> 16); }
+	return qtrue;
+#else
 	FILE *fp;
 
 	fp = fopen( "/dev/urandom", "r" );
@@ -108,6 +115,7 @@ qboolean Sys_RandomBytes( byte *string, int len )
 
 	fclose( fp );
 	return qtrue;
+#endif
 }
 
 
@@ -379,8 +387,13 @@ const char *Sys_Cwd( void )
 // PS5: no home; an empty home path makes the engine write under fs_basepath
 char *Sys_DefaultHomePath( void )
 {
+#if defined(__PS4__) || defined(__ORBIS__)
+	static char home[] = "/data/worldofpadman";
+	return home;
+#else
 	static char empty[] = "";
 	return empty;
+#endif
 }
 
 

@@ -1,4 +1,4 @@
-if (NOT PS5)
+if (NOT PS5 AND NOT PS4)
 add_subdirectory(AL)
 if (UNIX AND USE_HTTP)
 	add_subdirectory(curl-7.54.0)
@@ -42,7 +42,7 @@ else()
 	add_subdirectory(libvorbis-1.3.7)
 endif()
 
-if (NOT PS5)
+if (NOT PS5 AND NOT PS4)
 
 if (NOT USE_INTERNAL_THEORA)
 	find_package(PkgConfig REQUIRED)

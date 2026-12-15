@@ -484,7 +484,7 @@ static void SCR_DrawScreenField(stereoFrame_t stereoFrame) {
 	if (cl_debuggraph->integer || cl_timegraph->integer || cl_debugMove->integer) {
 		SCR_DrawDebugGraph();
 	}
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	{
 		extern void Con_OSK_Draw(void);
 		Con_OSK_Draw();

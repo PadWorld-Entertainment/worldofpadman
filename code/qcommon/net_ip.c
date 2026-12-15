@@ -82,12 +82,17 @@ static qboolean winsockInitialized = qfalse;
 #ifdef HAVE_POLL
 #include <poll.h>
 #endif
-#if !defined(__sun) && !defined(__sgi)
+#if !defined(__sun) && !defined(__sgi) && !defined(__PS4__) && !defined(__ORBIS__)
 #include <ifaddrs.h>
 #endif
 
 #ifdef __sun
 #include <sys/filio.h>
+#endif
+#if defined(__PS4__) || defined(__ORBIS__)
+#ifndef FIONBIO
+#define FIONBIO 0x8004667e
+#endif
 #endif
 
 typedef int SOCKET;

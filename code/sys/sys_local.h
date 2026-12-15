@@ -23,10 +23,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
 
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 #define APIENTRY
 #endif
-#if !defined(__WIIU__) && !defined(__PS5__)
+#if !defined(__WIIU__) && !defined(__PS5__) && !defined(__PS4__)
 
 #ifndef DEDICATED
 #ifndef TESTS

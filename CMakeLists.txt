@@ -251,7 +251,7 @@ check_compiler_flag(-Wmissing-format-attribute)
 check_compiler_flag(-Wdisabled-optimization)
 check_compiler_flag(-Werror-implicit-function-declaration)
 
-if (NOT WIIU AND NOT PS4)
+if (NOT WIIU)
 	add_subdirectory(libs)
 endif()
 add_subdirectory(code)

@@ -419,7 +419,7 @@ static void CL_AdjustAngles(void) {
 
 	cl.viewangles[PITCH] -= speed * cl_pitchspeed->value * CL_KeyState(&in_lookup);
 	cl.viewangles[PITCH] += speed * cl_pitchspeed->value * CL_KeyState(&in_lookdown);
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	CL_AssistFrame();
 #endif
 }
@@ -512,7 +512,7 @@ static void CL_JoystickMove(usercmd_t *cmd) {
 	const float right = j_side->value * cl.joystickAxis[j_side_axis->integer];
 	const float forward = j_forward->value * cl.joystickAxis[j_forward_axis->integer];
 	float pitch = j_pitch->value * cl.joystickAxis[j_pitch_axis->integer];
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	{
 		float sensScale = 1.4f + 0.16f * cl_sensitivity->value;
 		yaw *= sensScale;
@@ -533,7 +533,7 @@ static void CL_JoystickMove(usercmd_t *cmd) {
 
 	if (!in_strafe.active) {
 		if (cl.cgameSensitivity < 0.999f) {
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 			anglespeed *= CL_AssistGetAdsScale();
 #endif
 		}
@@ -1041,11 +1041,11 @@ CL_InitInput
 */
 void CL_InitInput(void) {
 	Cmd_AddCommand("centerview", IN_CenterView);
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	Cmd_AddCommand("weapnext", NULL);
 	Cmd_AddCommand("weapprev", NULL);
 #endif
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	CL_AssistInit();
 #endif
 
@@ -1126,11 +1126,11 @@ CL_ShutdownInput
 */
 void CL_ShutdownInput(void) {
 	Cmd_RemoveCommand("centerview");
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	Cmd_RemoveCommand("weapnext");
 	Cmd_RemoveCommand("weapprev");
 #endif
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	CL_AssistShutdown();
 #endif
 
