@@ -148,13 +148,3 @@ int main(int argc, char **argv) {
 	Sys_Quit(); return 0;
 }
 
-void qagame_dllEntry(intptr_t (*s)(intptr_t, ...)); intptr_t qagame_vmMain(int c,int a0,int a1,int a2,int a3,int a4,int a5,int a6,int a7,int a8,int a9,int a10,int a11); void cgame_dllEntry(intptr_t (*s)(intptr_t, ...)); intptr_t cgame_vmMain(int c,int a0,int a1,int a2,int a3,int a4,int a5,int a6,int a7,int a8,int a9,int a10,int a11); void ui_dllEntry(intptr_t (*s)(intptr_t, ...)); intptr_t ui_vmMain(int c,int a0,int a1,int a2,int a3,int a4,int a5,int a6,int a7,int a8,int a9,int a10,int a11);
-void qagame_dllEntry(intptr_t (*s)(intptr_t, ...)) { (void)s; }
-intptr_t qagame_vmMain(int c,int a0,int a1,int a2,int a3,int a4,int a5,int a6,int a7,int a8,int a9,int a10,int a11) { (void)c;(void)a0;(void)a1;(void)a2;(void)a3;(void)a4;(void)a5;(void)a6;(void)a7;(void)a8;(void)a9;(void)a10;(void)a11; return 0; }
-char __qagame_data_start[1], __qagame_data_end[1], __qagame_bss_start[1], __qagame_bss_end[1];
-void cgame_dllEntry(intptr_t (*s)(intptr_t, ...)) { (void)s; }
-intptr_t cgame_vmMain(int c,int a0,int a1,int a2,int a3,int a4,int a5,int a6,int a7,int a8,int a9,int a10,int a11) { (void)c;(void)a0;(void)a1;(void)a2;(void)a3;(void)a4;(void)a5;(void)a6;(void)a7;(void)a8;(void)a9;(void)a10;(void)a11; return 0; }
-char __cgame_data_start[1], __cgame_data_end[1], __cgame_bss_start[1], __cgame_bss_end[1];
-void ui_dllEntry(intptr_t (*s)(intptr_t, ...)) { (void)s; }
-intptr_t ui_vmMain(int c,int a0,int a1,int a2,int a3,int a4,int a5,int a6,int a7,int a8,int a9,int a10,int a11) { (void)c;(void)a0;(void)a1;(void)a2;(void)a3;(void)a4;(void)a5;(void)a6;(void)a7;(void)a8;(void)a9;(void)a10;(void)a11; return 0; }
-char __ui_data_start[1], __ui_data_end[1], __ui_bss_start[1], __ui_bss_end[1];
