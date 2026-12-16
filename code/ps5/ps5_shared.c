@@ -388,7 +388,7 @@ const char *Sys_Cwd( void )
 char *Sys_DefaultHomePath( void )
 {
 #if defined(__PS4__) || defined(__ORBIS__)
-	static char home[] = "/data/worldofpadman";
+	static char home[] = "/data/wop";
 	return home;
 #else
 	static char empty[] = "";

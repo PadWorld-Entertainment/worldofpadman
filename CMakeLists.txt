@@ -166,7 +166,11 @@ if (APPLE)
 	add_compile_definitions(MAC_OS_X_VERSION_MIN_REQUIRED=1070)
 endif()
 
-add_compile_definitions(PRODUCT_VERSION="${CMAKE_PROJECT_VERSION}")
+if(PS4)
+  add_compile_definitions(PRODUCT_VERSION="1.7.1-beta1")
+else()
+  add_compile_definitions(PRODUCT_VERSION="${CMAKE_PROJECT_VERSION}")
+endif()
 
 function(check_compiler_flag flag)
 	string(REGEX REPLACE "[-=+]" "_" _flag ${flag})
