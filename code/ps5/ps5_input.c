@@ -490,9 +490,9 @@ void IN_Init( void *windowData )
 	SetDefaultBind( K_PAD0_B,                "+movedown" );
 	SetDefaultBind( K_PAD0_X,                "weapnext" );
 	SetDefaultBind( K_PAD0_Y,                "weapprev" );
-	SetDefaultBind( K_PAD0_LEFTSHOULDER,     "+speed" );
+	SetDefaultBind( K_PAD0_LEFTSHOULDER,     "+zoom" );
 	SetDefaultBind( K_PAD0_RIGHTSHOULDER,    "+button2" );
-	SetDefaultBind( K_PAD0_LEFTTRIGGER,      "+zoom" );
+	SetDefaultBind( K_PAD0_LEFTTRIGGER,      "+moveup" );
 	SetDefaultBind( K_PAD0_RIGHTTRIGGER,     "+attack" );
 	SetDefaultBind( K_PAD0_LEFTSTICK_CLICK,  "+scores" );
 	SetDefaultBind( K_PAD0_RIGHTSTICK_CLICK, "+scores" );
@@ -501,6 +501,8 @@ void IN_Init( void *windowData )
 	SetDefaultBind( K_PAD0_DPAD_DOWN,        "wop_music" );
 	SetDefaultBind( K_PAD0_DPAD_LEFT,        "ui_help item" );
 	SetDefaultBind( K_PAD0_DPAD_RIGHT,       "ui_help gametype" );
+	if ( !Q_stricmp( Key_GetBinding( K_PAD0_LEFTSHOULDER ), "+speed" ) ) Key_SetBinding( K_PAD0_LEFTSHOULDER, "+zoom" );
+	if ( !Q_stricmp( Key_GetBinding( K_PAD0_LEFTTRIGGER ),  "+zoom" ) )  Key_SetBinding( K_PAD0_LEFTTRIGGER,  "+moveup" );
 	/* Migrate legacy duplicate weapon-cycle DPAD binds in existing wopconfig.cfg */
 	if ( !Q_stricmp( Key_GetBinding( K_PAD0_DPAD_UP ),    "weapnext" ) ) Key_SetBinding( K_PAD0_DPAD_UP,    "+voiprecord" );
 	if ( !Q_stricmp( Key_GetBinding( K_PAD0_DPAD_DOWN ),  "weapprev" ) ) Key_SetBinding( K_PAD0_DPAD_DOWN,  "wop_music" );
