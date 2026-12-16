@@ -264,11 +264,13 @@ void R_ImageList_f(void) {
 			// 2 bytes per pixel
 			estSize *= 2;
 			break;
+#if !defined(__ORBIS__) && !defined(__PS4__)
 		case GL_DEPTH_COMPONENT24:
 			format = "Depth24";
 			// 3 bytes per pixel
 			estSize *= 3;
 			break;
+#endif
 		case GL_DEPTH_COMPONENT:
 		case GL_DEPTH_COMPONENT32:
 			format = "Depth32";
@@ -1836,8 +1838,10 @@ static GLenum PixelDataFormatFromInternalFormat(GLenum internalFormat) {
 	switch (internalFormat) {
 	case GL_DEPTH_COMPONENT:
 	case GL_DEPTH_COMPONENT16_ARB:
+#if !defined(__ORBIS__) && !defined(__PS4__)
 	case GL_DEPTH_COMPONENT24_ARB:
 	case GL_DEPTH_COMPONENT32_ARB:
+#endif
 		return GL_DEPTH_COMPONENT;
 	default:
 		return GL_RGBA;
@@ -2052,6 +2056,22 @@ static image_t *R_CreateImage2(const char *name, byte *pic, int width, int heigh
 			dataFormat = GL_RGBA;
 			dataType = GL_UNSIGNED_SHORT_4_4_4_4;
 			break;
+		case GL_RGBA16:
+			internalFormat = GL_RGBA;
+			dataFormat = GL_RGBA;
+			dataType = GL_UNSIGNED_BYTE;
+			break;
+		case GL_DEPTH_COMPONENT:
+		case GL_DEPTH_COMPONENT16:
+			internalFormat = GL_DEPTH_COMPONENT;
+			dataFormat = GL_DEPTH_COMPONENT;
+			dataType = GL_UNSIGNED_SHORT;
+			break;
+		case GL_R32F:
+			internalFormat = GL_LUMINANCE;
+			dataFormat = GL_LUMINANCE;
+			dataType = GL_UNSIGNED_BYTE;
+			break;
 		default:
 			ri.Error(ERR_DROP, "Missing OpenGL ES support for image '%s' with internal format 0x%X\n", name,
 					 internalFormat);
@@ -2122,8 +2142,10 @@ static image_t *R_CreateImage2(const char *name, byte *pic, int width, int heigh
 	switch (internalFormat) {
 	case GL_DEPTH_COMPONENT:
 	case GL_DEPTH_COMPONENT16_ARB:
+#if !defined(__ORBIS__) && !defined(__PS4__)
 	case GL_DEPTH_COMPONENT24_ARB:
 	case GL_DEPTH_COMPONENT32_ARB:
+#endif
 		// Fix for sampling depth buffer on old nVidia cards.
 		// from http://www.idevgames.com/forums/thread-4141-post-34844.html#pid34844
 		if (!QGL_VERSION_ATLEAST(3, 0)) {

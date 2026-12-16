@@ -237,7 +237,9 @@ void main()
 	vec3 normal    = normalize(nrmMat * attr_Normal);
 #else
 	vec3 position  = attr_Position;
+#if defined(USE_DEFORM_VERTEXES) || defined(USE_TCGEN) || defined(USE_RGBAGEN)
 	vec3 normal    = attr_Normal;
+#endif
 #endif
 
 #if defined(USE_DEFORM_VERTEXES)

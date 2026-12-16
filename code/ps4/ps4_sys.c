@@ -13,7 +13,7 @@
 int malloc_init(void);
 
 #include "ps4_net.h"
-void Sys_Exit(int code); void Sys_Quit(void); void QDECL Sys_SetStatus(const char *fmt, ...); void Sys_SendKeyEvents(void); void Sys_BeginProfiling(void); const char *Sys_DefaultBasePath(void); void DISCORD_Init(void); void DISCORD_Close(void); void DISCORD_EnqueueMessage(const char *m); void HTTP_Init(void); void HTTP_SetTimeouts(int c, int t); void HTTP_Close(void); void IN_Init(void *w); void IN_Frame(void); void IN_Shutdown(void); void IN_Restart(void); void SNDDMA_MasterGain(float v); void SNDDMA_SoundInfo(void); refexport_t *GetRefAPI(int apiVersion, refimport_t *rimp);
+void Sys_Exit(int code); void Sys_Quit(void); void QDECL Sys_SetStatus(const char *fmt, ...); void Sys_SendKeyEvents(void); void Sys_BeginProfiling(void); const char *Sys_DefaultBasePath(void); void DISCORD_Init(void); void DISCORD_Close(void); void DISCORD_EnqueueMessage(const char *m); void HTTP_Init(void); void HTTP_SetTimeouts(int c, int t); void HTTP_Close(void); void IN_Init(void *w); void IN_Frame(void); void IN_Shutdown(void); void IN_Restart(void); void SNDDMA_MasterGain(float v); void SNDDMA_SoundInfo(void);
 
 static int (*p_hide)(void);
 static int (*p_exit)(const char *, const char *const *);
@@ -87,49 +87,22 @@ void SNDDMA_BeginPainting(void) {}
 void SNDDMA_MasterGain(float v) { (void)v; }
 void SNDDMA_SoundInfo(void) {}
 
-static void N_Void(void) {}
-static void N_Shut(qboolean d) { (void)d; }
-static void N_BeginReg(glconfig_t *c) { if (c) { memset(c,0,sizeof(*c)); c->vidWidth=1920; c->vidHeight=1080; c->windowAspect=16.0f/9.0f; } }
-static qhandle_t N_Reg(const char *n) { (void)n; return 1; }
-static void N_LoadW(const char *n) { (void)n; }
-static void N_Vis(const byte *v) { (void)v; }
-static void N_Ent(const refEntity_t *r) { (void)r; }
-static void N_Poly(qhandle_t h, int nv, const polyVert_t *v, int n) { (void)h;(void)nv;(void)v;(void)n; }
-static int N_Light(vec3_t p, vec3_t a, vec3_t d, vec3_t l) { (void)p;(void)a;(void)d;(void)l; return 0; }
-static void N_AddL(const vec3_t o, float i, float r, float g, float b) { (void)o;(void)i;(void)r;(void)g;(void)b; }
-static void N_Scene(const refdef_t *f) { (void)f; }
-static void N_Col(const float *r) { (void)r; }
-static void N_Pic(float x,float y,float w,float h,float s1,float t1,float s2,float t2,qhandle_t s) { (void)x;(void)y;(void)w;(void)h;(void)s1;(void)t1;(void)s2;(void)t2;(void)s; }
-static void N_Raw(int x,int y,int w,int h,int c,int r,const byte *d,int cl,qboolean di) { (void)x;(void)y;(void)w;(void)h;(void)c;(void)r;(void)d;(void)cl;(void)di; }
-static void N_Cin(int w,int h,int c,int r,const byte *d,int cl,qboolean di) { (void)w;(void)h;(void)c;(void)r;(void)d;(void)cl;(void)di; }
-static void N_BFrame(stereoFrame_t s) { (void)s; }
-static void N_EFrame(int *f, int *b) { if(f)*f=0; if(b)*b=0; }
-static int N_Mark(int np,const vec3_t *p,const vec3_t pr,int mp,vec3_t pb,int mf,markFragment_t *fb) { (void)np;(void)p;(void)pr;(void)mp;(void)pb;(void)mf;(void)fb; return 0; }
-static int N_Lerp(orientation_t *t,qhandle_t m,int s,int e,float f,const char *tn) { (void)t;(void)m;(void)s;(void)e;(void)f;(void)tn; return 0; }
-static void N_Bounds(qhandle_t m, vec3_t mi, vec3_t ma) { (void)m; if(mi)VectorClear(mi); if(ma)VectorClear(ma); }
-static void N_Font(const char *fn, int ps, fontInfo_t *f) { (void)fn;(void)ps; if(f)memset(f,0,sizeof(*f)); }
-static void N_Remap(const char *o, const char *n, const char *t) { (void)o;(void)n;(void)t; }
-static qboolean N_Tok(char *b, int s) { if(b&&s>0)b[0]=0; return qfalse; }
-static qboolean N_PVS(const vec3_t a, const vec3_t b) { (void)a;(void)b; return qtrue; }
-static void N_Vid(int w,int h,byte *c,byte *e,qboolean m) { (void)w;(void)h;(void)c;(void)e;(void)m; }
-
-refexport_t *GetRefAPI(int apiVersion, refimport_t *rimp) {
-	static refexport_t re; (void)apiVersion; (void)rimp; memset(&re,0,sizeof(re));
-	re.Shutdown=N_Shut; re.BeginRegistration=N_BeginReg; re.RegisterModel=N_Reg; re.RegisterSkin=N_Reg;
-	re.RegisterShader=N_Reg; re.RegisterShaderNoMip=N_Reg; re.LoadWorld=N_LoadW; re.SetWorldVisData=N_Vis;
-	re.EndRegistration=N_Void; re.ClearScene=N_Void; re.AddRefEntityToScene=N_Ent; re.AddPolyToScene=N_Poly;
-	re.LightForPoint=N_Light; re.AddLightToScene=N_AddL; re.AddAdditiveLightToScene=N_AddL; re.RenderScene=N_Scene;
-	re.SetColor=N_Col; re.DrawStretchPic=N_Pic; re.DrawStretchRaw=N_Raw; re.UploadCinematic=N_Cin;
-	re.BeginFrame=N_BFrame; re.EndFrame=N_EFrame; re.MarkFragments=N_Mark; re.LerpTag=N_Lerp;
-	re.ModelBounds=N_Bounds; re.RegisterFont=N_Font; re.RemapShader=N_Remap; re.GetEntityToken=N_Tok;
-	re.inPVS=N_PVS; re.TakeVideoFrame=N_Vid; return &re;
+static void PS4_LoadSystemModules(void) {
+	const char *sw = sceKernelGetFsSandboxRandomWord();
+	const char *mods[] = {"libSceSysCore","libSceMbus","libSceIpmi","libSceSystemService","libSceUserService","libSceAudioOut","libScePad","libSceNet","libSceNetCtl","libSceVideoOut","libSceImeDialog"};
+	for (int i = 0; i < 11; i++) {
+		char fp[256]; int ret = 0;
+		snprintf(fp, sizeof(fp), "/%s/common/lib/%s.sprx", sw ? sw : "system", mods[i]);
+		sceKernelLoadStartModule(fp, 0, NULL, 0, NULL, &ret);
+	}
 }
 
 int main(int argc, char **argv) {
-	static char cmdline[512] = "+set fs_basepath /data/worldofpadman +set fs_homepath /data/worldofpadman +set com_basegame wop +set vm_game 0 +set vm_cgame 0 +set vm_ui 0 +set s_initsound 0 +set com_hunkMegs 256 +set com_zoneMegs 48 +set com_introplayed 1 +set sv_pure 0";
+	static char cmdline[512] = "+set fs_basepath /data/worldofpadman +set fs_homepath /data/worldofpadman +set com_basegame wop +set vm_game 0 +set vm_cgame 0 +set vm_ui 0 +set s_initsound 0 +set com_hunkMegs 256 +set com_zoneMegs 48 +set com_introplayed 1 +set sv_pure 0 +set r_mode -1 +set r_customwidth 1920 +set r_customheight 1080";
 	const char *sb; char path[256]; int ret = 0, hSys; (void)argc; (void)argv;
 	setvbuf(stdout, NULL, _IONBF, 0);
 	malloc_init();
+	PS4_LoadSystemModules();
 	sb = sceKernelGetFsSandboxRandomWord();
 	snprintf(path, sizeof(path), "/%s/common/lib/libSceSystemService.sprx", sb ? sb : "system");
 	hSys = sceKernelLoadStartModule(path, 0, NULL, 0, NULL, &ret);
@@ -142,9 +115,8 @@ int main(int argc, char **argv) {
 	Sys_PlatformInit(); PS4_NetInit(); Com_Init(cmdline);
 	Cvar_Set("vm_game", "0"); Cvar_Set("vm_cgame", "0"); Cvar_Set("vm_ui", "0");
 	NET_Init();
-	printf("[WoP] PS4 Stage 1 Com_Init + NET_Init OK! Running 30 frames...\n");
-	for (int i = 0; i < 30; i++) { Com_Frame(); sceKernelUsleep(16000); }
-	printf("[WoP] PS4 Stage 1 30 frames OK! Clean exit...\n");
+	printf("[WoP] PS4 Stage 1 Com_Init + NET_Init OK! entering main loop...\n");
+	while (1) { Com_Frame(); }
 	Sys_Quit(); return 0;
 }
 
