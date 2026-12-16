@@ -21,6 +21,8 @@ list(APPEND SRCS
   ../ps4/ps4_sys.c
   ../ps4/net_ps4.c
   ../ps5/ps5_shared.c
+  ../ps5/ps5_input.c
+  ../ps4/ps4_pad.c
   cl_assist.c
   ../input/con_osk.c
   ../asm/snapvector.c
