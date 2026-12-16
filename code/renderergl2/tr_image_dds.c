@@ -418,6 +418,17 @@ void R_LoadDDS(const char *filename, byte **pic, int *width, int *height, GLenum
 		}
 	}
 
+#if defined(__ORBIS__) || defined(__PS4__)
+	switch (*picFormat) {
+		case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT: *picFormat = GL_COMPRESSED_RGB_S3TC_DXT1_EXT; break;
+		case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT: *picFormat = GL_COMPRESSED_RGBA_S3TC_DXT1_EXT; break;
+		case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT: *picFormat = GL_COMPRESSED_RGBA_S3TC_DXT3_EXT; break;
+		case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT: *picFormat = GL_COMPRESSED_RGBA_S3TC_DXT5_EXT; break;
+		case GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM_ARB: *picFormat = GL_COMPRESSED_RGBA_BPTC_UNORM_ARB; break;
+		case GL_SRGB8_ALPHA8_EXT: *picFormat = GL_RGBA8; break;
+		default: break;
+	}
+#endif
 	*pic = ri.Malloc(len);
 	Com_Memcpy(*pic, data, len);
 

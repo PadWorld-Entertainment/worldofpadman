@@ -21,14 +21,19 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 // tr_extensions.c - extensions needed by the renderer not in sdl_glimp.c
 
+#if !defined(__ORBIS__) && !defined(__PS4__)
 #ifdef USE_LOCAL_HEADERS
 #include "SDL.h"
 #else
 #include <SDL.h>
 #endif
+#endif
 
 #include "tr_local.h"
 #include "tr_dsa.h"
+#if defined(__ORBIS__) || defined(__PS4__)
+PFNGLTEXSTORAGE2DEXTPROC qglTexStorage2DEXT = NULL;
+#endif
 
 void GLimp_InitExtraExtensions(void) {
 	char *extension;
@@ -52,6 +57,7 @@ void GLimp_InitExtraExtensions(void) {
 		glRefConfig.vaoCacheGlIndexSize = sizeof(unsigned int);
 	}
 
+#if !defined(__ORBIS__) && !defined(__PS4__)
 	// set DSA fallbacks
 #define GLE(ret, name, ...) qgl##name = GLDSA_##name;
 	QGL_EXT_direct_state_access_PROCS;
@@ -60,12 +66,40 @@ void GLimp_InitExtraExtensions(void) {
 	// GL function loader, based on https://gist.github.com/rygorous/16796a0c876cf8a5f542caddb55bce8a
 #define GLE(ret, name, ...) qgl##name = (name##proc *)SDL_GL_GetProcAddress("gl" #name);
 
+#endif
 	//
 	// OpenGL ES extensions
 	//
 	if (qglesMajorVersion) {
 		if (!r_allowExtensions->integer)
 			goto done;
+#if defined(__ORBIS__) || defined(__PS4__)
+		glRefConfig.framebufferObject = !!r_ext_framebuffer_object->integer;
+		glRefConfig.framebufferBlit = qfalse;
+		glRefConfig.framebufferMultisample = qfalse;
+		qglGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &glRefConfig.maxRenderbufferSize);
+		qglGetIntegerv(GL_MAX_COLOR_ATTACHMENTS, &glRefConfig.maxColorAttachments);
+		{
+			const char *exts = (const char *)qglGetString(GL_EXTENSIONS);
+			glRefConfig.shadowSamplers = qfalse;
+			if (exts && strstr(exts, "GL_OES_standard_derivatives")) glRefConfig.standardDerivatives = qtrue;
+			if (exts && strstr(exts, "GL_OES_element_index_uint")) { glRefConfig.vaoCacheGlIndexType = GL_UNSIGNED_INT; glRefConfig.vaoCacheGlIndexSize = sizeof(unsigned int); }
+			if (exts && strstr(exts, "GL_EXT_texture_storage")) {
+				qglTexStorage2DEXT = (PFNGLTEXSTORAGE2DEXTPROC)eglGetProcAddress("glTexStorage2DEXT");
+				if (qglTexStorage2DEXT) {
+					GLuint pt; GLenum pe; while (qglGetError() != GL_NO_ERROR);
+					qglGenTextures(1, &pt); qglBindTexture(GL_TEXTURE_2D, pt);
+					qglTexStorage2DEXT(GL_TEXTURE_2D, 4, GL_RGBA8_OES, 8, 8); pe = qglGetError();
+					qglDeleteTextures(1, &pt); GL_BindNullTextures();
+					if (pe == GL_NO_ERROR) glRefConfig.textureStorage = qtrue; else qglTexStorage2DEXT = NULL;
+				}
+			}
+		}
+		glRefConfig.occlusionQuery = qfalse; glRefConfig.readDepth = qfalse; glRefConfig.readStencil = qfalse;
+		glRefConfig.vertexArrayObject = qfalse; glRefConfig.textureFloat = qfalse; glRefConfig.depthClamp = qfalse;
+		glRefConfig.seamlessCubeMap = qfalse; glRefConfig.memInfo = MI_NONE;
+		glRefConfig.textureCompression = TCR_NONE; glRefConfig.swizzleNormalmap = qfalse; glRefConfig.directStateAccess = qfalse;
+#else
 
 		extension = "GL_EXT_occlusion_query_boolean";
 		if (qglesMajorVersion >= 3 || SDL_GL_ExtensionSupported(extension)) {
@@ -136,8 +170,10 @@ void GLimp_InitExtraExtensions(void) {
 			ri.Printf(PRINT_ALL, result[2], extension);
 		}
 
+#endif
 		goto done;
 	}
+#if !defined(__ORBIS__) && !defined(__PS4__)
 
 	// OpenGL 1.5 - GL_ARB_occlusion_query
 	glRefConfig.occlusionQuery = qtrue;
@@ -287,6 +323,7 @@ void GLimp_InitExtraExtensions(void) {
 		ri.Printf(PRINT_ALL, result[2], extension);
 	}
 
+#endif
 done:
 
 	// Determine GLSL version
@@ -301,7 +338,12 @@ done:
 			version_p++;
 		}
 
+#if defined(__ORBIS__) || defined(__PS4__)
+		glRefConfig.glslMajorVersion = 1;
+		glRefConfig.glslMinorVersion = 0;
+#else
 		sscanf(version_p, "%d.%d", &glRefConfig.glslMajorVersion, &glRefConfig.glslMinorVersion);
+#endif
 
 		ri.Printf(PRINT_ALL, "...using GLSL version %s\n", version);
 	}

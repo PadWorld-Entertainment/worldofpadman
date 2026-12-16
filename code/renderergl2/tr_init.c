@@ -971,6 +971,7 @@ static void GfxInfo_f(void) {
 	ri.Printf(PRINT_ALL, "GL_VERSION: %s\n", glConfig.version_string);
 	ri.Printf(PRINT_ALL, "GL_EXTENSIONS: ");
 	// glConfig.extensions_string is a limited length so get the full list directly
+#if !defined(__ORBIS__) && !defined(__PS4__)
 	if (qglGetStringi) {
 		GLint numExtensions = 0;
 		int i;
@@ -979,7 +980,9 @@ static void GfxInfo_f(void) {
 		for (i = 0; i < numExtensions; i++) {
 			ri.Printf(PRINT_ALL, "%s ", qglGetStringi(GL_EXTENSIONS, i));
 		}
-	} else {
+	} else
+#endif
+	{
 		R_PrintLongString((const char *)qglGetString(GL_EXTENSIONS));
 	}
 	ri.Printf(PRINT_ALL, "\n");
@@ -1003,7 +1006,11 @@ static void GfxInfo_f(void) {
 	ri.Printf(PRINT_ALL, "texturemode: %s\n", r_textureMode->string);
 	ri.Printf(PRINT_ALL, "picmip: %d\n", r_picmip->integer);
 	ri.Printf(PRINT_ALL, "texture bits: %d\n", r_texturebits->integer);
+#if defined(__ORBIS__) || defined(__PS4__)
+	ri.Printf(PRINT_ALL, "compiled vertex arrays: %s\n", enablestrings[0]);
+#else
 	ri.Printf(PRINT_ALL, "compiled vertex arrays: %s\n", enablestrings[qglLockArraysEXT != 0]);
+#endif
 	ri.Printf(PRINT_ALL, "texenv add: %s\n", enablestrings[glConfig.textureEnvAddAvailable != 0]);
 	ri.Printf(PRINT_ALL, "compressed textures: %s\n", enablestrings[glConfig.textureCompression != TC_NONE]);
 	if (r_vertexLight->integer || glConfig.hardwareType == GLHW_PERMEDIA2) {
@@ -1103,7 +1110,11 @@ static void R_Register(void) {
 	r_ext_texture_filter_anisotropic = ri.Cvar_Get("r_ext_texture_filter_anisotropic", "0", CVAR_ARCHIVE | CVAR_LATCH);
 	r_ext_max_anisotropy = ri.Cvar_Get("r_ext_max_anisotropy", "2", CVAR_ARCHIVE | CVAR_LATCH);
 
+#if defined(__ORBIS__) || defined(__PS4__)
+	r_picmip = ri.Cvar_Get("r_picmip", "0", CVAR_ARCHIVE | CVAR_LATCH);
+#else
 	r_picmip = ri.Cvar_Get("r_picmip", "1", CVAR_ARCHIVE | CVAR_LATCH);
+#endif
 	r_roundImagesDown = ri.Cvar_Get("r_roundImagesDown", "1", CVAR_ARCHIVE | CVAR_LATCH);
 	ri.Cvar_SetDescription(r_roundImagesDown, "When images are scaled, round images down instead of up.");
 	r_colorMipLevels = ri.Cvar_Get("r_colorMipLevels", "0", CVAR_LATCH);
@@ -1217,7 +1228,11 @@ static void R_Register(void) {
 	r_forceSunLightScale = ri.Cvar_Get("r_forceSunLightScale", "1.0", CVAR_CHEAT);
 	r_forceSunAmbientScale = ri.Cvar_Get("r_forceSunAmbientScale", "0.5", CVAR_CHEAT);
 	r_drawSunRays = ri.Cvar_Get("r_drawSunRays", "1", CVAR_ARCHIVE | CVAR_LATCH);
+	#if defined(__ORBIS__) || defined(__PS4__)
+	r_sunlightMode = ri.Cvar_Get("r_sunlightMode", "1", CVAR_ARCHIVE | CVAR_LATCH);
+#else
 	r_sunlightMode = ri.Cvar_Get("r_sunlightMode", "2", CVAR_ARCHIVE | CVAR_LATCH);
+#endif
 
 	r_sunShadows = ri.Cvar_Get("r_sunShadows", "1", CVAR_ARCHIVE | CVAR_LATCH);
 	r_shadowFilter = ri.Cvar_Get("r_shadowFilter", "1", CVAR_ARCHIVE | CVAR_LATCH);
