@@ -26,6 +26,8 @@ static EGLContext  s_context = EGL_NO_CONTEXT;
 static int s_pigletModuleId  = -1;
 static int s_shaccModuleId   = -1;
 static qboolean s_pigletConfigured = qfalse;
+static qboolean s_splashHidden = qfalse;
+extern void PS4_HideSplashScreen(void);
 
 /* Try /data/self/.../lib, sandbox path, then /app0/sce_module/. */
 static qboolean PS4_LoadPigletModules(void)
@@ -271,6 +273,7 @@ void GLimp_EndFrame(void)
 {
 	if (s_display != EGL_NO_DISPLAY && s_surface != EGL_NO_SURFACE) {
 		eglSwapBuffers(s_display, s_surface);
+	if (!s_splashHidden) { s_splashHidden = qtrue; PS4_HideSplashScreen(); }
 	}
 }
 
