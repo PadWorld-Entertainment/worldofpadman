@@ -19,6 +19,11 @@ static int (*p_hide)(void);
 static int (*p_exit)(const char *, const char *const *);
 static qboolean sys_exiting;
 
+void PS4_HideSplashScreen(void);
+void PS4_HideSplashScreen(void) {
+	if (p_hide) { p_hide(); p_hide = NULL; }
+}
+
 void Q_NORETURN Sys_Exit(int code) {
 	printf("[WoP] Sys_Exit(%d)\n", code); fflush(NULL);
 	if (p_exit) p_exit("exit", NULL);
@@ -110,7 +115,6 @@ int main(int argc, char **argv) {
 		sceKernelDlsym(hSys, "sceSystemServiceHideSplashScreen", (void **)&p_hide);
 		sceKernelDlsym(hSys, "sceSystemServiceLoadExec", (void **)&p_exit);
 	}
-	if (p_hide) p_hide();
 	printf("[WoP] PS4 Stage 1 starting...\n");
 	Sys_PlatformInit(); PS4_NetInit(); Com_Init(cmdline);
 	Cvar_Set("vm_game", "0"); Cvar_Set("vm_cgame", "0"); Cvar_Set("vm_ui", "0");
