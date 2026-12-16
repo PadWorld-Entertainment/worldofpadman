@@ -13,7 +13,7 @@
 int malloc_init(void);
 
 #include "ps4_net.h"
-void Sys_Exit(int code); void Sys_Quit(void); void QDECL Sys_SetStatus(const char *fmt, ...); void Sys_SendKeyEvents(void); void Sys_BeginProfiling(void); const char *Sys_DefaultBasePath(void); void DISCORD_Init(void); void DISCORD_Close(void); void DISCORD_EnqueueMessage(const char *m); void HTTP_Init(void); void HTTP_SetTimeouts(int c, int t); void HTTP_Close(void); void IN_Init(void *w); void IN_Frame(void); void IN_Shutdown(void); void IN_Restart(void); void SNDDMA_MasterGain(float v); void SNDDMA_SoundInfo(void);
+void Sys_Exit(int code); void Sys_Quit(void); void QDECL Sys_SetStatus(const char *fmt, ...); void Sys_SendKeyEvents(void); void Sys_BeginProfiling(void); const char *Sys_DefaultBasePath(void); void DISCORD_Init(void); void DISCORD_Close(void); void DISCORD_EnqueueMessage(const char *m); void HTTP_Init(void); void HTTP_SetTimeouts(int c, int t); void HTTP_Close(void); void SNDDMA_MasterGain(float v); void SNDDMA_SoundInfo(void);
 
 static int (*p_hide)(void);
 static int (*p_exit)(const char *, const char *const *);
@@ -80,10 +80,6 @@ void HTTP_Init(void) {}
 void HTTP_SetTimeouts(int c, int t) { (void)c; (void)t; }
 void HTTP_Close(void) {}
 
-void IN_Init(void *w) { (void)w; }
-void IN_Frame(void) {}
-void IN_Shutdown(void) {}
-void IN_Restart(void) {}
 qboolean SNDDMA_Init(void) { return qfalse; }
 int SNDDMA_GetDMAPos(void) { return 0; }
 void SNDDMA_Shutdown(void) {}

@@ -492,7 +492,7 @@ static void SCR_DrawScreenField(stereoFrame_t stereoFrame) {
 		extern void WiiU_GamepadMap_Frame(void);
 		WiiU_GamepadMap_Frame();
 #endif
-#ifdef __PS5__
+#if defined(__PS5__) || defined(__PS4__)
 		{ extern void PS5_Input_DrawOverlay(void); PS5_Input_DrawOverlay(); }
 #endif
 	}
