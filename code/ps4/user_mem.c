@@ -26,7 +26,6 @@ int malloc_init(void)
 	/* Try 2GB->128MB with MAP_FIXED first. Hunk (1536MB) + zone (64MB)
 	 * both draw from this pool, so the ceiling must clear that combined total. */
 	static const size_t try_sizes_fixed[] = {
-		0x40000000ULL, /*  1 GB */
 		0x30000000ULL, /*  768 MB */
 		0x20000000ULL, /*  512 MB */
 		0x18000000ULL, /*  384 MB */

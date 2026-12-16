@@ -191,6 +191,8 @@ void UI_DrawConnectScreen(qboolean overlay) {
 		if (*downloadName) {
 			trap_R_DrawStretchPic(0, 0, uis.glconfig.vidWidth, uis.glconfig.vidHeight, 0, 0, 1, 1, uis.menubgfx);
 		} else {
+			if (!uis.connectbg)
+				uis.connectbg = trap_R_RegisterShaderNoMip("menu/bg/connect");
 			// The connect bg texture is square so calculate the offset to current video
 			// resolution to draw the bg texture in correct aspect ratio and not to stretch it
 			if (offset > 0) {
