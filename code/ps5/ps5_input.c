@@ -196,8 +196,9 @@ static void InjectMenuCursor( float sx, float sy )
 	if ( sx > -STICK_DEADZONE && sx < STICK_DEADZONE ) sx = 0.0f;
 	if ( sy > -STICK_DEADZONE && sy < STICK_DEADZONE ) sy = 0.0f;
 
-	fx = sx * fabsf( sx ) * speed;
-	fy = sy * fabsf( sy ) * speed;
+	float dtScale = ( cls.frametime > 0 ) ? ( (float)( cls.frametime > 50 ? 50 : cls.frametime ) / 8.333f ) : 1.0f;
+	fx = sx * fabsf( sx ) * speed * dtScale;
+	fy = sy * fabsf( sy ) * speed * dtScale;
 
 	cursor_accum_x += fx;
 	cursor_accum_y += fy;
