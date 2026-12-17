@@ -83,8 +83,8 @@ void HTTP_Close(void) {}
 
 static void PS4_LoadSystemModules(void) {
 	const char *sw = sceKernelGetFsSandboxRandomWord();
-	const char *mods[] = {"libSceSysCore","libSceMbus","libSceIpmi","libSceSystemService","libSceUserService","libSceAudioOut","libScePad","libSceNet","libSceNetCtl","libSceVideoOut","libSceImeDialog"};
-	for (int i = 0; i < 11; i++) {
+	const char *mods[] = {"libSceSysCore","libSceMbus","libSceIpmi","libSceSystemService","libSceUserService","libSceAudioOut","libScePad","libSceMouse","libSceKeyboard","libSceNet","libSceNetCtl","libSceVideoOut","libSceImeDialog"};
+	for (int i = 0; i < 13; i++) {
 		char fp[256]; int ret = 0;
 		snprintf(fp, sizeof(fp), "/%s/common/lib/%s.sprx", sw ? sw : "system", mods[i]);
 		sceKernelLoadStartModule(fp, 0, NULL, 0, NULL, &ret);

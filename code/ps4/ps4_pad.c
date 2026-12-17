@@ -136,7 +136,176 @@ void pad_player_reset_light_bar(int player) {
 	p_scePadResetLightBar(s_padHandle);
 }
 
-bool mouse_open(void) { return false; }
-bool mouse_poll(struct mouse *mouse) { memset(mouse, 0, sizeof(*mouse)); return false; }
-bool keyboard_open(void) { return false; }
-bool keyboard_poll(struct keyboard *keyboard) { memset(keyboard, 0, sizeof(*keyboard)); return false; }
+#define MOUSE_INTERCEPTED 0x80000000u
+#define MOUSE_READINGS 64
+
+struct ps4_mouse_sample {
+	uint64_t timestamp_us;
+	uint8_t connected;
+	uint8_t padding[3];
+	uint32_t buttons;
+	int32_t x, y, wheel, tilt;
+	uint8_t reserved[8];
+};
+_Static_assert(sizeof(struct ps4_mouse_sample) == 40, "mouse sample is 40 bytes");
+
+static int32_t (*p_sceMouseInit)(void);
+static int32_t (*p_sceMouseOpen)(int32_t userId, int32_t type, int32_t index, const void *param);
+static int32_t (*p_sceMouseRead)(int32_t handle, void *samples, int32_t capacity);
+static int32_t s_mouseHandle = -1;
+
+bool mouse_open(void) {
+	const char *sw = sceKernelGetFsSandboxRandomWord();
+	char path[256];
+	int hMouse, userId = -1, rcInit = -1;
+
+	if (s_mouseHandle >= 0) return true;
+
+	snprintf(path, sizeof(path), "/%s/common/lib/libSceMouse.sprx", sw ? sw : "system");
+	hMouse = sceKernelLoadStartModule(path, 0, NULL, 0, NULL, NULL);
+	if (hMouse < 0) return false;
+
+	sceKernelDlsym(hMouse, "sceMouseInit", (void **)&p_sceMouseInit);
+	sceKernelDlsym(hMouse, "sceMouseOpen", (void **)&p_sceMouseOpen);
+	sceKernelDlsym(hMouse, "sceMouseRead", (void **)&p_sceMouseRead);
+	if (!p_sceMouseInit || !p_sceMouseOpen || !p_sceMouseRead) return false;
+
+	if (p_sceUserServiceInitialize) p_sceUserServiceInitialize(NULL);
+	if (p_sceUserServiceGetInitialUser) p_sceUserServiceGetInitialUser(&userId);
+	rcInit = p_sceMouseInit();
+	s_mouseHandle = p_sceMouseOpen(userId, 0, 0, NULL);
+	if (s_mouseHandle < 0 && userId != 1) {
+		s_mouseHandle = p_sceMouseOpen(1, 0, 0, NULL);
+	}
+	Com_Printf("PS4 Mouse: init=0x%08X userId=0x%08X handle=%d (0x%08X)\n",
+		(unsigned)rcInit, (unsigned)userId, s_mouseHandle, (unsigned)s_mouseHandle);
+	return s_mouseHandle >= 0;
+}
+
+bool mouse_poll(struct mouse *mouse) {
+	static struct ps4_mouse_sample samples[MOUSE_READINGS];
+	static uint32_t held;
+	static bool connected;
+	bool taken = false;
+	int count, i;
+
+	memset(mouse, 0, sizeof(*mouse));
+	if (s_mouseHandle < 0 || !p_sceMouseRead) return false;
+
+	count = p_sceMouseRead(s_mouseHandle, samples, MOUSE_READINGS);
+	for (i = 0; i < count && i < MOUSE_READINGS; i++) {
+		const struct ps4_mouse_sample *s = &samples[i];
+		if ((s->connected != 0) != connected) {
+			connected = s->connected != 0;
+			Com_Printf("PS4 Mouse: %s\n", connected ? "connected" : "disconnected");
+		}
+		if (!connected || (s->buttons & MOUSE_INTERCEPTED)) continue;
+		mouse->dx += s->x;
+		mouse->dy += s->y;
+		mouse->wheel += s->wheel;
+		held = s->buttons;
+		taken = true;
+	}
+	if (!connected) held = 0;
+	mouse->buttons = held;
+	mouse->connected = connected;
+	return taken;
+}
+
+#define KEYBOARD_KEYS 16
+#define KEYBOARD_READINGS 16
+
+struct ps4_keyboard_sample {
+	uint64_t timestamp_us;
+	uint8_t unknown;
+	uint8_t padding[7];
+	uint8_t connected;
+	uint8_t padding2[3];
+	uint32_t count;
+	uint32_t unknown2;
+	uint32_t modifiers;
+	uint16_t usages[KEYBOARD_KEYS];
+};
+_Static_assert(sizeof(struct ps4_keyboard_sample) == 64, "keyboard sample is 64 bytes");
+
+static int32_t (*p_sceKeyboardInit)(void);
+static int32_t (*p_sceKeyboardOpen)(int32_t userId, int32_t type, int32_t index, const void *param);
+static int32_t (*p_sceKeyboardRead)(int32_t handle, void *samples, int32_t capacity);
+static int32_t s_keyboardHandle = -1;
+
+bool keyboard_open(void) {
+	const char *sw = sceKernelGetFsSandboxRandomWord();
+	char path[256];
+	int hKbd, userId = -1, rcInit = -1;
+
+	if (s_keyboardHandle >= 0) return true;
+
+	snprintf(path, sizeof(path), "/%s/common/lib/libSceKeyboard.sprx", sw ? sw : "system");
+	hKbd = sceKernelLoadStartModule(path, 0, NULL, 0, NULL, NULL);
+	if (hKbd < 0) return false;
+
+	sceKernelDlsym(hKbd, "sceKeyboardInit", (void **)&p_sceKeyboardInit);
+	sceKernelDlsym(hKbd, "sceKeyboardOpen", (void **)&p_sceKeyboardOpen);
+	sceKernelDlsym(hKbd, "sceKeyboardRead", (void **)&p_sceKeyboardRead);
+	if (!p_sceKeyboardInit || !p_sceKeyboardOpen || !p_sceKeyboardRead) return false;
+
+	if (p_sceUserServiceInitialize) p_sceUserServiceInitialize(NULL);
+	if (p_sceUserServiceGetInitialUser) p_sceUserServiceGetInitialUser(&userId);
+	rcInit = p_sceKeyboardInit();
+	s_keyboardHandle = p_sceKeyboardOpen(userId, 0, 0, NULL);
+	if (s_keyboardHandle < 0 && userId != 1) {
+		s_keyboardHandle = p_sceKeyboardOpen(1, 0, 0, NULL);
+	}
+	Com_Printf("PS4 Keyboard: init=0x%08X userId=0x%08X handle=%d (0x%08X)\n",
+		(unsigned)rcInit, (unsigned)userId, s_keyboardHandle, (unsigned)s_keyboardHandle);
+	return s_keyboardHandle >= 0;
+}
+
+static bool ps4_kbd_has(const uint16_t *usages, uint16_t usage) {
+	int i;
+	for (i = 0; i < KEYBOARD_KEYS; i++) {
+		if (usages[i] == usage) return true;
+	}
+	return false;
+}
+
+static void ps4_kbd_changes(struct keyboard *keyboard, const uint16_t *from, const uint16_t *to, bool down) {
+	int i;
+	for (i = 0; i < KEYBOARD_KEYS; i++) {
+		if (to[i] < 4 || to[i] > 0xff || ps4_kbd_has(from, to[i])) continue;
+		if (keyboard->event_count < (int)(sizeof(keyboard->events) / sizeof(keyboard->events[0]))) {
+			keyboard->events[keyboard->event_count++] = (struct keyboard_event){(uint8_t)to[i], down};
+		}
+	}
+}
+
+bool keyboard_poll(struct keyboard *keyboard) {
+	static const uint16_t none[KEYBOARD_KEYS];
+	static struct ps4_keyboard_sample samples[KEYBOARD_READINGS];
+	static uint16_t held[KEYBOARD_KEYS];
+	static uint8_t modifiers;
+	static bool connected;
+	int count, i;
+
+	memset(keyboard, 0, sizeof(*keyboard));
+	if (s_keyboardHandle < 0 || !p_sceKeyboardRead) return false;
+
+	count = p_sceKeyboardRead(s_keyboardHandle, samples, KEYBOARD_READINGS);
+	for (i = 0; i < count && i < KEYBOARD_READINGS; i++) {
+		const struct ps4_keyboard_sample *s = &samples[i];
+		const uint16_t *now;
+		if ((s->connected != 0) != connected) {
+			connected = s->connected != 0;
+			Com_Printf("PS4 Keyboard: %s\n", connected ? "connected" : "disconnected");
+		}
+		now = connected ? s->usages : none;
+		if (now[0] >= 1 && now[0] <= 3) continue;
+		ps4_kbd_changes(keyboard, now, held, false);
+		ps4_kbd_changes(keyboard, held, now, true);
+		memcpy(held, now, sizeof(held));
+		modifiers = connected ? (uint8_t)s->modifiers : 0;
+	}
+	keyboard->connected = connected;
+	keyboard->modifiers = modifiers;
+	return connected;
+}
