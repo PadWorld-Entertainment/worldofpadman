@@ -415,6 +415,8 @@ typedef struct vk_tess_s {
 
 	VkDescriptorSet material_descriptor;
 	VkPipelineLayout active_pipeline_layout;
+	float mvp[16];
+	qboolean mvp_valid;
 
 	Vk_Depth_Range depth_range;
 	VkPipeline last_pipeline;
