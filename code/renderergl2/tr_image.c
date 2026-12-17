@@ -32,6 +32,7 @@ int gl_filter_max = GL_LINEAR;
 
 #define FILE_HASH_SIZE 1024
 static image_t *hashTable[FILE_HASH_SIZE];
+static cvar_t *r_fastTextureUpload;
 
 /*
 ** R_GammaCorrect
@@ -1965,6 +1966,36 @@ static void Upload32(byte *data, int x, int y, int width, int height, GLenum pic
 	GL_CheckErrors();
 }
 
+#if defined(__ORBIS__) || defined(__PS4__)
+static GLenum R_SizedInternalFormat(GLenum internalFormat, GLenum dataType) {
+	switch (internalFormat) {
+		case GL_RGBA:
+			switch (dataType) {
+				case GL_UNSIGNED_BYTE: return GL_RGBA8_OES;
+				case GL_UNSIGNED_SHORT_4_4_4_4: return GL_RGBA4;
+				case GL_UNSIGNED_SHORT_5_5_5_1: return GL_RGB5_A1;
+				default: return 0;
+			}
+		case GL_RGB:
+			switch (dataType) {
+				case GL_UNSIGNED_BYTE: return GL_RGB8_OES;
+				case GL_UNSIGNED_SHORT_5_6_5: return GL_RGB565;
+				default: return 0;
+			}
+		case GL_LUMINANCE: return GL_LUMINANCE8_EXT;
+		case GL_LUMINANCE_ALPHA: return GL_LUMINANCE8_ALPHA8_EXT;
+		case GL_ALPHA: return GL_ALPHA8_EXT;
+		case GL_DEPTH_COMPONENT16: return GL_DEPTH_COMPONENT16;
+		default: return 0;
+	}
+}
+static int R_MipChainLevels(int width, int height) {
+	int levels = 1;
+	while (width > 1 || height > 1) { width = MAX(1, width >> 1); height = MAX(1, height >> 1); levels++; }
+	return levels;
+}
+#endif
+
 /*
 ================
 R_CreateImage2
@@ -2100,6 +2131,15 @@ static image_t *R_CreateImage2(const char *name, byte *pic, int width, int heigh
 	image->uploadHeight = height;
 
 	// Allocate texture storage so we don't have to worry about it later.
+#if defined(__ORBIS__) || defined(__PS4__)
+	if (r_fastTextureUpload && r_fastTextureUpload->integer && glRefConfig.textureStorage && pic && !cubemap && numMips < 2 && !(flags & IMGFLAG_MUTABLE)) {
+		GLenum sizedFormat = R_SizedInternalFormat(internalFormat, dataType);
+		if (sizedFormat) {
+			GLDSA_TextureStorage2DEXT(image->texnum, textureTarget, mipmap ? R_MipChainLevels(width, height) : 1, sizedFormat, width, height);
+			goto storage_done;
+		}
+	}
+#endif
 	mipWidth = width;
 	mipHeight = height;
 	miplevel = 0;
@@ -2120,6 +2160,9 @@ static image_t *R_CreateImage2(const char *name, byte *pic, int width, int heigh
 		mipHeight = MAX(1, mipHeight >> 1);
 		miplevel++;
 	} while (!lastMip);
+#if defined(__ORBIS__) || defined(__PS4__)
+storage_done:
+#endif
 
 	// Upload data.
 	if (pic)
@@ -2847,6 +2890,7 @@ R_InitImages
 */
 void R_InitImages(void) {
 	Com_Memset(hashTable, 0, sizeof(hashTable));
+	r_fastTextureUpload = ri.Cvar_Get("r_fastTextureUpload", "1", CVAR_ARCHIVE | CVAR_LATCH);
 	// build brightness translation tables
 	R_SetColorMappings();
 
