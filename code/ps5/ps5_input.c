@@ -489,8 +489,8 @@ void IN_Init( void *windowData )
 
 	SetDefaultBind( K_PAD0_A,                "+moveup" );
 	SetDefaultBind( K_PAD0_B,                "+movedown" );
-	SetDefaultBind( K_PAD0_X,                "weapnext" );
-	SetDefaultBind( K_PAD0_Y,                "weapprev" );
+	SetDefaultBind( K_PAD0_X,                "weapprev" );
+	SetDefaultBind( K_PAD0_Y,                "weapnext" );
 	SetDefaultBind( K_PAD0_LEFTSHOULDER,     "+zoom" );
 	SetDefaultBind( K_PAD0_RIGHTSHOULDER,    "+button2" );
 	SetDefaultBind( K_PAD0_LEFTTRIGGER,      "+moveup" );
@@ -504,6 +504,11 @@ void IN_Init( void *windowData )
 	SetDefaultBind( K_PAD0_DPAD_RIGHT,       "ui_help gametype" );
 	if ( !Q_stricmp( Key_GetBinding( K_PAD0_LEFTSHOULDER ), "+speed" ) ) Key_SetBinding( K_PAD0_LEFTSHOULDER, "+zoom" );
 	if ( !Q_stricmp( Key_GetBinding( K_PAD0_LEFTTRIGGER ),  "+zoom" ) )  Key_SetBinding( K_PAD0_LEFTTRIGGER,  "+moveup" );
+	/* Migrate inverted Square/Triangle weapon-cycle binds in existing wopconfig.cfg */
+	if ( !Q_stricmp( Key_GetBinding( K_PAD0_X ), "weapnext" ) && !Q_stricmp( Key_GetBinding( K_PAD0_Y ), "weapprev" ) ) {
+		Key_SetBinding( K_PAD0_X, "weapprev" );
+		Key_SetBinding( K_PAD0_Y, "weapnext" );
+	}
 	/* Migrate legacy duplicate weapon-cycle DPAD binds in existing wopconfig.cfg */
 	if ( !Q_stricmp( Key_GetBinding( K_PAD0_DPAD_UP ),    "weapnext" ) ) Key_SetBinding( K_PAD0_DPAD_UP,    "+voiprecord" );
 	if ( !Q_stricmp( Key_GetBinding( K_PAD0_DPAD_DOWN ),  "weapprev" ) ) Key_SetBinding( K_PAD0_DPAD_DOWN,  "wop_music" );
@@ -593,6 +598,16 @@ void IN_Frame( void )
 	if ( in_menu && ( triggered & ( PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT ) ) )
 		menu_cursor_active = qfalse;
 	if ( in_menu != prev_in_menu ) {
+		if ( !in_menu ) {
+			SetDefaultBind( K_PAD0_A, "+moveup" );
+			SetDefaultBind( K_PAD0_B, "+movedown" );
+			SetDefaultBind( K_PAD0_X, "weapprev" );
+			SetDefaultBind( K_PAD0_Y, "weapnext" );
+			SetDefaultBind( K_PAD0_LEFTSHOULDER, "+zoom" );
+			SetDefaultBind( K_PAD0_RIGHTSHOULDER, "+button2" );
+			SetDefaultBind( K_PAD0_LEFTTRIGGER, "+moveup" );
+			SetDefaultBind( K_PAD0_RIGHTTRIGGER, "+attack" );
+		}
 		ReleaseAll();
 		cursor_accum_x = 0.0f;
 		cursor_accum_y = 0.0f;
