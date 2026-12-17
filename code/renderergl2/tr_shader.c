@@ -2131,12 +2131,9 @@ static int CollapseStagesToGLSL(void) {
 				vertexlit = qtrue;
 			}
 
-#ifndef __PS4__
 			CollapseStagesToLightall(diffuse, normal, specular, lightmap, diffuselit, vertexlit, parallax, tcgen);
-#endif
 		}
 
-#ifndef __PS4__
 		// deactivate lightmap stages
 		for (i = 0; i < MAX_SHADER_STAGES; i++) {
 			shaderStage_t *pStage = &stages[i];
@@ -2148,7 +2145,6 @@ static int CollapseStagesToGLSL(void) {
 				pStage->active = qfalse;
 			}
 		}
-#endif
 	}
 
 	// deactivate normal and specular stages
