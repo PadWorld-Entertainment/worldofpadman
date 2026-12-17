@@ -1570,7 +1570,7 @@ shaderProgram_t *GLSL_GetGenericShaderProgram(int stage) {
 		shaderAttribs |= GENERICDEF_USE_BONE_ANIMATION;
 	}
 
-	if (pStage->bundle[0].numTexMods) {
+	if (pStage->bundle[0].numTexMods || (pStage->stateBits & GLS_ATEST_BITS)) {
 		shaderAttribs |= GENERICDEF_USE_TCGEN_AND_TCMOD;
 	}
 

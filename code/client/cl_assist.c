@@ -1,6 +1,6 @@
 #include "client.h"
 
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 // turn180, ADS slowdown and aim assist, ported from the Xbox port.
 #ifdef __WIIU__
 extern int WiiU_Input_NunchukActive( void );
@@ -134,8 +134,8 @@ static void CL_AimAssistUpdate( void ) {
 	if ( dt <= 0.0f ) {
 		return;
 	}
-	if ( dt > 0.05f ) {
-		dt = 0.05f;
+	if ( dt > 0.15f ) {
+		dt = 0.15f;
 	}
 
 	// eye position: snapshot origin, moved forward by the time since the snapshot

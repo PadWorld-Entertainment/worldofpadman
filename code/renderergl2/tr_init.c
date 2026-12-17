@@ -1533,11 +1533,11 @@ void R_Init(void) {
 	if (r_hdr) { r_hdr->integer = 0; r_hdr->value = 0.0f; }
 	ri.Cvar_Set("r_picmip", "1");
 	ri.Cvar_Set("r_flares", "0");
-	ri.Cvar_Set("r_mapOverBrightBits", "1");
+	ri.Cvar_Set("r_mapOverBrightBits", "2");
 	ri.Cvar_Set("r_normalMapping", "0");
 	if (r_normalMapping) { r_normalMapping->integer = 0; r_normalMapping->value = 0.0f; }
 	if (r_flares) { r_flares->integer = 0; r_flares->value = 0.0f; }
-	if (r_mapOverBrightBits) { r_mapOverBrightBits->integer = 1; r_mapOverBrightBits->value = 1.0f; }
+	if (r_mapOverBrightBits) { r_mapOverBrightBits->integer = 2; r_mapOverBrightBits->value = 2.0f; }
 #endif
 
 	max_polys = r_maxpolys->integer;

@@ -94,11 +94,7 @@ void GL_State(unsigned long stateBits) {
 	//
 	if (diff & GLS_DEPTHFUNC_BITS) {
 		if (stateBits & GLS_DEPTHFUNC_EQUAL) {
-#ifdef __PS4__
-			qglDepthFunc(GL_LEQUAL);
-#else
-			qglDepthFunc(GL_EQUAL);
-#endif
+qglDepthFunc(GL_EQUAL);
 		} else if (stateBits & GLS_DEPTHFUNC_GREATER) {
 			qglDepthFunc(GL_GREATER);
 		} else {
