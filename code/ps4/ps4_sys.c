@@ -80,13 +80,6 @@ void HTTP_Init(void) {}
 void HTTP_SetTimeouts(int c, int t) { (void)c; (void)t; }
 void HTTP_Close(void) {}
 
-qboolean SNDDMA_Init(void) { return qfalse; }
-int SNDDMA_GetDMAPos(void) { return 0; }
-void SNDDMA_Shutdown(void) {}
-void SNDDMA_Submit(void) {}
-void SNDDMA_BeginPainting(void) {}
-void SNDDMA_MasterGain(float v) { (void)v; }
-void SNDDMA_SoundInfo(void) {}
 
 static void PS4_LoadSystemModules(void) {
 	const char *sw = sceKernelGetFsSandboxRandomWord();
@@ -99,7 +92,7 @@ static void PS4_LoadSystemModules(void) {
 }
 
 int main(int argc, char **argv) {
-	static char cmdline[512] = "+set fs_basepath /data/wop +set fs_homepath /data/wop +set com_basegame wop +set vm_game 0 +set vm_cgame 0 +set vm_ui 0 +set s_initsound 0 +set com_hunkMegs 256 +set com_zoneMegs 48 +set com_introplayed 1 +set sv_pure 0 +set r_mode -1 +set r_customwidth 1920 +set r_customheight 1080";
+	static char cmdline[512] = "+set fs_basepath /data/wop +set fs_homepath /data/wop +set com_basegame wop +set vm_game 0 +set vm_cgame 0 +set vm_ui 0 +set s_initsound 1 +set s_khz 48 +set com_hunkMegs 256 +set com_zoneMegs 48 +set com_introplayed 1 +set sv_pure 0 +set r_mode -1 +set r_customwidth 1920 +set r_customheight 1080";
 	const char *sb; char path[256]; int ret = 0, hSys; (void)argc; (void)argv;
 	setvbuf(stdout, NULL, _IONBF, 0);
 	malloc_init();
