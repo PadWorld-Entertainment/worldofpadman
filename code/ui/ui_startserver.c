@@ -636,6 +636,8 @@ static void UI_StartServer_MenuInit(void) {
 	int x;
 	int y;
 
+	int t_ss0 = trap_Milliseconds();
+	Com_Printf("[TRACE] UI_StartServer_MenuInit start\n");
 	// zero set all our globals
 	memset(&s_startserver, 0, sizeof(startserver_t));
 
@@ -643,6 +645,7 @@ static void UI_StartServer_MenuInit(void) {
 		s_startserver.maploop[i] = -1;
 
 	UI_StartServer_Cache();
+	Com_Printf("[TRACE] UI_StartServer_Cache done (+%d ms)\n", trap_Milliseconds() - t_ss0);
 
 	s_startserver.menu.wrapAround = qtrue;
 	s_startserver.menu.fullscreen = qtrue;
@@ -893,6 +896,7 @@ void UI_StartServer_Cache(void) {
 	for (i = 0; i < 10; i++)
 		s_startserver.mapNumbers[i] = trap_R_RegisterShaderNoMip(va("menu/numbers/%i", i));
 
+#ifndef __PS4__
 	numArenas = UI_GetNumArenas();
 	for (i = 0; i < numArenas; i++) {
 		const char *map = Info_ValueForKey(UI_GetArenaInfoByNumber(i), "map");
@@ -905,6 +909,7 @@ void UI_StartServer_Cache(void) {
 		Com_sprintf(picname, sizeof(picname), "levelshots/%sB", map);
 		trap_R_RegisterShaderNoMip(picname);
 	}
+#endif
 }
 
 /*
@@ -913,7 +918,9 @@ UI_StartServerMenu
 =================
 */
 void UI_StartServerMenu(qboolean multiplayer) {
+	int t_ssm = trap_Milliseconds();
 	UI_StartServer_MenuInit();
+	Com_Printf("[TRACE] UI_StartServerMenu total init (+%d ms)\n", trap_Milliseconds() - t_ssm);
 	s_startserver.multiplayer = multiplayer;
 	UI_PushMenu(&s_startserver.menu);
 }

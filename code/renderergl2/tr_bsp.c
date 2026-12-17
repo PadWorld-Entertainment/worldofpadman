@@ -736,6 +736,7 @@ static void ParseFace(const dsurface_t *ds, const drawVert_t *verts, float *hdrV
 
 	surf->data = (surfaceType_t *)cv;
 
+#ifndef __PS4__
 	// Calculate tangent spaces
 	{
 		srfVert_t *dv[3];
@@ -748,6 +749,7 @@ static void ParseFace(const dsurface_t *ds, const drawVert_t *verts, float *hdrV
 			R_CalcTangentVectors(dv);
 		}
 	}
+#endif
 }
 
 /*
@@ -885,6 +887,7 @@ static void ParseTriSurf(const dsurface_t *ds, const drawVert_t *verts, float *h
 		cv->numIndexes -= badTriangles * 3;
 	}
 
+#ifndef __PS4__
 	// Calculate tangent spaces
 	{
 		srfVert_t *dv[3];
@@ -897,6 +900,7 @@ static void ParseTriSurf(const dsurface_t *ds, const drawVert_t *verts, float *h
 			R_CalcTangentVectors(dv);
 		}
 	}
+#endif
 }
 
 /*
@@ -1826,11 +1830,13 @@ static void R_LoadSurfaces(const lump_t *surfs, const lump_t *verts, const lump_
 		ri.FS_FreeFile(hdrVertColors);
 	}
 
+#ifndef __PS4__
 #ifdef PATCH_STITCHING
 	R_StitchAllPatches();
 #endif
 
 	R_FixSharedVertexLodError();
+#endif
 
 #ifdef PATCH_STITCHING
 	R_MovePatchSurfacesToHunk();
@@ -2783,7 +2789,7 @@ void RE_LoadWorldMap(const char *name) {
 	R_LoadLightmaps(&header->lumps[LUMP_LIGHTMAPS], &header->lumps[LUMP_SURFACES]);
 	R_LoadPlanes(&header->lumps[LUMP_PLANES]);
 	R_LoadFogs(&header->lumps[LUMP_FOGS], &header->lumps[LUMP_BRUSHES], &header->lumps[LUMP_BRUSHSIDES]);
-	R_LoadSurfaces(&header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES]);
+	{ int t0 = ri.Milliseconds(); R_LoadSurfaces(&header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES]); ri.Printf(PRINT_ALL, "[BSP-TIMING] R_LoadSurfaces: %d ms\n", ri.Milliseconds() - t0); }
 	R_LoadMarksurfaces(&header->lumps[LUMP_LEAFSURFACES]);
 	R_LoadNodesAndLeafs(&header->lumps[LUMP_NODES], &header->lumps[LUMP_LEAFS]);
 	R_LoadSubmodels(&header->lumps[LUMP_MODELS]);
@@ -2792,7 +2798,7 @@ void RE_LoadWorldMap(const char *name) {
 	R_LoadWorldSun();
 
 	// determine vertex light directions
-	R_CalcVertexLightDirs();
+	{ int t0 = ri.Milliseconds(); R_CalcVertexLightDirs(); ri.Printf(PRINT_ALL, "[BSP-TIMING] R_CalcVertexLightDirs: %d ms\n", ri.Milliseconds() - t0); }
 
 	// determine which parts of the map are in sunlight
 	if (0) {

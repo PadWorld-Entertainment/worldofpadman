@@ -94,7 +94,11 @@ void GL_State(unsigned long stateBits) {
 	//
 	if (diff & GLS_DEPTHFUNC_BITS) {
 		if (stateBits & GLS_DEPTHFUNC_EQUAL) {
+#ifdef __PS4__
+			qglDepthFunc(GL_LEQUAL);
+#else
 			qglDepthFunc(GL_EQUAL);
+#endif
 		} else if (stateBits & GLS_DEPTHFUNC_GREATER) {
 			qglDepthFunc(GL_GREATER);
 		} else {
@@ -422,7 +426,16 @@ static void RB_RenderDrawSurfList(drawSurf_t *drawSurfs, int numDrawSurfs) {
 			(shader != oldShader || fogNum != oldFogNum || dlighted != oldDlighted || pshadowed != oldPshadowed ||
 			 cubemapIndex != oldCubemapIndex || (entityNum != oldEntityNum && !shader->entityMergable))) {
 			if (oldShader != NULL) {
+#ifdef __PS4__
+				int tb0 = ri.Milliseconds();
 				RB_EndSurface();
+				int dtb = ri.Milliseconds() - tb0;
+				if (dtb >= 50) {
+					ri.Printf(PRINT_ALL, "[SLOW-BATCH] shader=%s ms=%d verts=%d idx=%d\n", oldShader->name, dtb, tess.numVertexes, tess.numIndexes);
+				}
+#else
+				RB_EndSurface();
+#endif
 			}
 			RB_BeginSurface(shader, fogNum, cubemapIndex);
 			backEnd.pc.c_surfBatches++;
@@ -841,8 +854,14 @@ static const void *RB_DrawSurfs(const void *data) {
 
 	isShadowView = !!(backEnd.viewParms.flags & VPF_DEPTHSHADOW);
 
+#ifdef __PS4__
+	int t_ds0 = ri.Milliseconds(), t_ds1, msBegin = 0, msPre = 0, msList = 0, msPost = 0;
+#endif
 	// clear the z buffer, set the modelview, etc
 	RB_BeginDrawingView();
+#ifdef __PS4__
+	t_ds1 = ri.Milliseconds(); msBegin = t_ds1 - t_ds0; t_ds0 = t_ds1;
+#endif
 
 	if (glRefConfig.framebufferObject && (backEnd.viewParms.flags & VPF_DEPTHCLAMP) && glRefConfig.depthClamp) {
 		qglEnable(GL_DEPTH_CLAMP);
@@ -858,6 +877,9 @@ static const void *RB_DrawSurfs(const void *data) {
 		backEnd.depthFill = qtrue;
 		qglColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 		RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+#ifdef __PS4__
+		t_ds1 = ri.Milliseconds(); msPre = t_ds1 - t_ds0; t_ds0 = t_ds1;
+#endif
 		qglColorMask(!backEnd.colorMask[0], !backEnd.colorMask[1], !backEnd.colorMask[2], !backEnd.colorMask[3]);
 		backEnd.depthFill = qfalse;
 
@@ -1072,7 +1094,13 @@ static const void *RB_DrawSurfs(const void *data) {
 	}
 
 	if (!isShadowView) {
+#ifdef __PS4__
+		t_ds0 = ri.Milliseconds();
+#endif
 		RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+#ifdef __PS4__
+		t_ds1 = ri.Milliseconds(); msList = t_ds1 - t_ds0; t_ds0 = t_ds1;
+#endif
 
 		if (r_drawSun->integer) {
 			RB_DrawSun(0.1f, tr.sunShader);
@@ -1118,6 +1146,17 @@ static const void *RB_DrawSurfs(const void *data) {
 	// r_cubeMapping 1 generates cubemaps with R_RenderCubemapSide()
 	// and sets isMirror = qtrue. Clear it here to prevent it from leaking
 	// to 2D drawing and causing the loading screen to be culled.
+#ifdef __PS4__
+	msPost = ri.Milliseconds() - t_ds0;
+	{
+		static int s_dsCnt = 0;
+		s_dsCnt++;
+		if ((msBegin + msPre + msList + msPost) >= 50 || (s_dsCnt % 60) == 0) {
+			ri.Printf(PRINT_ALL, "[DRAWSURFS #%d] begin=%dms pre=%dms list=%dms post=%dms (surfs=%d depthPre=%d flares=%d)\n",
+				s_dsCnt, msBegin, msPre, msList, msPost, cmd->numDrawSurfs, r_depthPrepass->integer, r_flares->integer);
+		}
+	}
+#endif
 	backEnd.viewParms.isMirror = qfalse;
 	backEnd.viewParms.flags = 0;
 
@@ -1697,6 +1736,10 @@ RB_ExecuteRenderCommands
 */
 void RB_ExecuteRenderCommands(const void *data) {
 	int t1, t2;
+#ifdef __PS4__
+	int t_step, ms2D = 0, ms3D = 0, msSwap = 0;
+	static int s_profFrames = 0;
+#endif
 
 	t1 = ri.Milliseconds();
 
@@ -1708,16 +1751,43 @@ void RB_ExecuteRenderCommands(const void *data) {
 			data = RB_SetColor(data);
 			break;
 		case RC_STRETCH_PIC:
+#ifdef __PS4__
+			t_step = ri.Milliseconds();
 			data = RB_StretchPic(data);
+			ms2D += ri.Milliseconds() - t_step;
+#else
+			data = RB_StretchPic(data);
+#endif
 			break;
 		case RC_DRAW_SURFS:
+#ifdef __PS4__
+			t_step = ri.Milliseconds();
+			{
+				const drawSurfsCommand_t *dsc = (const drawSurfsCommand_t *)data;
+				data = RB_DrawSurfs(data);
+				int dt3 = ri.Milliseconds() - t_step;
+				ms3D += dt3;
+				if (dt3 >= 50) {
+					ri.Printf(PRINT_ALL, "[3D-PASS] dt=%dms numDrawSurfs=%d rdflags=0x%x fbo=%s\n",
+						dt3, dsc->numDrawSurfs, dsc->refdef.rdflags,
+						dsc->viewParms.targetFbo ? dsc->viewParms.targetFbo->name : "renderFbo");
+				}
+			}
+#else
 			data = RB_DrawSurfs(data);
+#endif
 			break;
 		case RC_DRAW_BUFFER:
 			data = RB_DrawBuffer(data);
 			break;
 		case RC_SWAP_BUFFERS:
+#ifdef __PS4__
+			t_step = ri.Milliseconds();
 			data = RB_SwapBuffers(data);
+			msSwap += ri.Milliseconds() - t_step;
+#else
+			data = RB_SwapBuffers(data);
+#endif
 			break;
 		case RC_SCREENSHOT:
 			data = RB_TakeScreenshotCmd(data);
@@ -1749,6 +1819,15 @@ void RB_ExecuteRenderCommands(const void *data) {
 			// stop rendering
 			t2 = ri.Milliseconds();
 			backEnd.pc.msec = t2 - t1;
+#ifdef __PS4__
+			s_profFrames++;
+			if (backEnd.pc.msec >= 80 || (s_profFrames % 60) == 0) {
+				ri.Printf(PRINT_ALL, "[FRAME-PROF #%d] tot=%dms (2D=%dms 3D=%dms swap=%dms) batches=%d dynVao=%d vao=%d verts=%d tris=%d\n",
+					s_profFrames, backEnd.pc.msec, ms2D, ms3D, msSwap,
+					backEnd.pc.c_surfBatches, backEnd.pc.c_dynamicVaoDraws, backEnd.pc.c_staticVaoDraws,
+					backEnd.pc.c_vertexes, backEnd.pc.c_indexes / 3);
+			}
+#endif
 			return;
 		}
 	}

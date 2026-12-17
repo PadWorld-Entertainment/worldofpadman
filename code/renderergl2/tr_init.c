@@ -263,6 +263,9 @@ static void InitOpenGL(void) {
 		// OpenGL driver constants
 		qglGetIntegerv(GL_MAX_TEXTURE_SIZE, &temp);
 		glConfig.maxTextureSize = temp;
+#ifdef __PS4__
+	if (glConfig.maxTextureSize > 2048) glConfig.maxTextureSize = 2048;
+#endif
 
 		// stubbed or broken drivers may have reported 0...
 		if (glConfig.maxTextureSize <= 0) {
@@ -1111,7 +1114,11 @@ static void R_Register(void) {
 	r_ext_max_anisotropy = ri.Cvar_Get("r_ext_max_anisotropy", "2", CVAR_ARCHIVE | CVAR_LATCH);
 
 #if defined(__ORBIS__) || defined(__PS4__)
+#ifdef __PS4__
+	r_picmip = ri.Cvar_Get("r_picmip", "1", CVAR_ARCHIVE | CVAR_LATCH);
+#else
 	r_picmip = ri.Cvar_Get("r_picmip", "0", CVAR_ARCHIVE | CVAR_LATCH);
+#endif
 #else
 	r_picmip = ri.Cvar_Get("r_picmip", "1", CVAR_ARCHIVE | CVAR_LATCH);
 #endif
@@ -1509,6 +1516,27 @@ void R_Init(void) {
 	R_NoiseInit();
 
 	R_Register();
+#ifdef __PS4__
+	ri.Cvar_Set("r_cubeMapping", "0");
+	ri.Cvar_Set("r_sunShadows", "0");
+	ri.Cvar_Set("r_postProcess", "0");
+	ri.Cvar_Set("r_drawSunRays", "0");
+	if (r_cubeMapping) { r_cubeMapping->integer = 0; r_cubeMapping->value = 0.0f; }
+	if (r_sunShadows) { r_sunShadows->integer = 0; r_sunShadows->value = 0.0f; }
+	if (r_postProcess) { r_postProcess->integer = 0; r_postProcess->value = 0.0f; }
+	if (r_drawSunRays) { r_drawSunRays->integer = 0; r_drawSunRays->value = 0.0f; }
+	if (r_sunlightMode) { r_sunlightMode->integer = 0; r_sunlightMode->value = 0.0f; }
+	if (r_ssao) { r_ssao->integer = 0; r_ssao->value = 0.0f; }
+	ri.Cvar_Set("r_depthPrepass", "0");
+	ri.Cvar_Set("r_hdr", "0");
+	if (r_depthPrepass) { r_depthPrepass->integer = 0; r_depthPrepass->value = 0.0f; }
+	if (r_hdr) { r_hdr->integer = 0; r_hdr->value = 0.0f; }
+	ri.Cvar_Set("r_picmip", "1");
+	ri.Cvar_Set("r_flares", "0");
+	ri.Cvar_Set("r_mapOverBrightBits", "1");
+	if (r_flares) { r_flares->integer = 0; r_flares->value = 0.0f; }
+	if (r_mapOverBrightBits) { r_mapOverBrightBits->integer = 1; r_mapOverBrightBits->value = 1.0f; }
+#endif
 
 	max_polys = r_maxpolys->integer;
 	if (max_polys < MAX_POLYS)

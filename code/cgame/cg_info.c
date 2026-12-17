@@ -38,9 +38,16 @@ CG_LoadingString
 
 ======================
 */
+#ifdef __PS4__
+static int s_lastLoadDrawMs = 0;
+#endif
+
 void CG_LoadingString(const char *s) {
 	Q_strncpyz(cg.infoScreenText, s, sizeof(cg.infoScreenText));
-
+#ifdef __PS4__
+	if (trap_Milliseconds() - s_lastLoadDrawMs < 400) return;
+	s_lastLoadDrawMs = trap_Milliseconds();
+#endif
 	trap_UpdateScreen();
 }
 
@@ -51,7 +58,10 @@ CG_ChangeLoadingProgress
 */
 void CG_ChangeLoadingProgress(float f) {
 	cg.loadingprogress = f;
-
+#ifdef __PS4__
+	if (f > 0.0f && f < 1.0f && trap_Milliseconds() - s_lastLoadDrawMs < 400) return;
+	s_lastLoadDrawMs = trap_Milliseconds();
+#endif
 	trap_UpdateScreen();
 }
 

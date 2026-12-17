@@ -643,8 +643,13 @@ static struct {
 // srfVert_t is 60 bytes
 // assuming each vert is referenced 4 times, need 16 bytes (4 glIndex_t) per vert
 // -> need about 4/15ths the space for indexes as vertexes
+#ifdef __PS4__
+#define VAOCACHE_VERTEX_BUFFER_SIZE 1024
+#define VAOCACHE_INDEX_BUFFER_SIZE 1024
+#else
 #define VAOCACHE_VERTEX_BUFFER_SIZE (16 * 1024 * 1024)
 #define VAOCACHE_INDEX_BUFFER_SIZE (5 * 1024 * 1024)
+#endif
 
 typedef struct buffered_s {
 	glIndex_t *indexes;

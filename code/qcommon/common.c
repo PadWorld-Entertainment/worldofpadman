@@ -1519,6 +1519,10 @@ static void Com_InitHunkMemory(void) {
 		s_hunkTotal = cv->integer * 1024 * 1024;
 	}
 
+#ifdef __PS4__
+	if (s_hunkTotal > 128 * 1024 * 1024) s_hunkTotal = 128 * 1024 * 1024;
+	printf("[VRAM-DIAG] Com_InitMemory: s_hunkTotal=%d MB\n", s_hunkTotal / (1024 * 1024));
+#endif
 	s_hunkData = calloc(s_hunkTotal + 31, 1);
 	if (!s_hunkData) {
 		Com_Error(ERR_FATAL, "Hunk data failed to allocate %i megs", s_hunkTotal / (1024 * 1024));

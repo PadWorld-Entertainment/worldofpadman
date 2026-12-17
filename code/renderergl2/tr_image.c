@@ -1586,6 +1586,7 @@ static qboolean RawImage_ScaleToPower2(byte **data, int *inout_width, int *inout
 		scaled_height >>= 1;
 	}
 
+
 	//
 	// clamp to minimum size
 	//
@@ -2164,6 +2165,20 @@ static image_t *R_CreateImage2(const char *name, byte *pic, int width, int heigh
 
 	GL_CheckErrors();
 
+#ifdef __PS4__
+	{
+		static size_t s_texBytes = 0;
+		static int s_texCount = 0;
+		size_t b = (size_t)image->uploadWidth * (size_t)image->uploadHeight * (mipmap ? 3u : 2u);
+		s_texBytes += b;
+		s_texCount++;
+		if (b >= 256u * 1024u || (s_texCount % 100) == 0) {
+			ri.Printf(PRINT_ALL, "[VRAM-DIAG] TEX #%d: %s (%dx%d mip=%d, ~%zu KB, sum ~%zu MB)\n",
+			          s_texCount, name, image->uploadWidth, image->uploadHeight, (int)mipmap,
+			          b / 1024u, s_texBytes / (1024u * 1024u));
+		}
+	}
+#endif
 	hash = generateHashValue(name);
 	image->next = hashTable[hash];
 	hashTable[hash] = image;
@@ -2654,7 +2669,7 @@ static void R_CreateBuiltinImages(void) {
 	for (x = 0; x < ARRAY_LEN(tr.scratchImage); x++) {
 		// scratchimage is usually used for cinematic drawing
 		tr.scratchImage[x] = R_CreateImage("*scratch", (byte *)data, DEFAULT_SIZE, DEFAULT_SIZE, IMGTYPE_COLORALPHA,
-										   IMGFLAG_PICMIP | IMGFLAG_CLAMPTOEDGE, 0);
+										   IMGFLAG_PICMIP | IMGFLAG_CLAMPTOEDGE | IMGFLAG_MUTABLE, 0);
 	}
 
 	R_CreateDlightImage();
@@ -2855,6 +2870,9 @@ void R_DeleteTextures(void) {
 	tr.numImages = 0;
 
 	GL_BindNullTextures();
+#ifdef __PS4__
+	ri.Printf(PRINT_ALL, "[VRAM-DIAG] R_DeleteTextures completed\n");
+#endif
 }
 
 /*

@@ -111,11 +111,12 @@ int main(int argc, char **argv) {
 		sceKernelDlsym(hSys, "sceSystemServiceHideSplashScreen", (void **)&p_hide);
 		sceKernelDlsym(hSys, "sceSystemServiceLoadExec", (void **)&p_exit);
 	}
-	printf("[WoP] PS4 Stage 1 starting...\n");
+	int t_boot0 = Sys_Milliseconds();
+	printf("[TRACE] boot start t=%d ms\n", t_boot0);
 	Sys_PlatformInit(); PS4_NetInit(); Com_Init(cmdline);
 	Cvar_Set("vm_game", "0"); Cvar_Set("vm_cgame", "0"); Cvar_Set("vm_ui", "0");
 	NET_Init();
-	printf("[WoP] PS4 Stage 1 Com_Init + NET_Init OK! entering main loop...\n");
+	printf("[TRACE] Com_Init+NET_Init done (+%d ms)\n", Sys_Milliseconds() - t_boot0);
 	while (1) { Com_Frame(); }
 	Sys_Quit(); return 0;
 }

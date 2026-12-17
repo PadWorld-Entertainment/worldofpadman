@@ -377,6 +377,19 @@ static void DrawSkySide(struct image_s *image, const int mins[2], const int maxs
 			GLSL_SetUniformVec4(sp, UNIFORM_COLOR, color);
 		}
 	*/
+#ifdef __PS4__
+	{
+		shaderProgram_t *sp = &tr.textureColorShader;
+
+		GLSL_BindProgram(sp);
+
+		GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
+
+		color[0] = color[1] = color[2] = tr.identityLight;
+		color[3] = 1.0f;
+		GLSL_SetUniformVec4(sp, UNIFORM_COLOR, color);
+	}
+#else
 	{
 		shaderProgram_t *sp = &tr.lightallShader[0];
 		vec4_t st[2];
@@ -404,6 +417,7 @@ static void DrawSkySide(struct image_s *image, const int mins[2], const int maxs
 
 		GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 0);
 	}
+#endif
 
 	R_DrawElements(tess.numIndexes - tess.firstIndex, tess.firstIndex);
 
