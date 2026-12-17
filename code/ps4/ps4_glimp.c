@@ -177,13 +177,14 @@ void GLimp_Init(qboolean fixedFunction)
 		return;
 	}
 
-	/* Depth/stencil 0: renderergl2 uses FBOs; no Piglet config matches 24/8. */
+	/* Request 24-bit depth buffer on default window surface (fallback to 16-bit). */
+	EGLint depth_size = 24;
 	EGLint config_attribs[] = {
 		EGL_RED_SIZE, 8,
 		EGL_GREEN_SIZE, 8,
 		EGL_BLUE_SIZE, 8,
 		EGL_ALPHA_SIZE, 8,
-		EGL_DEPTH_SIZE, 0,
+		EGL_DEPTH_SIZE, 24,
 		EGL_STENCIL_SIZE, 0,
 		EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
 		EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
@@ -192,9 +193,16 @@ void GLimp_Init(qboolean fixedFunction)
 
 	if (!eglChooseConfig(s_display, config_attribs, &egl_config, 1, &num_configs)
 		|| num_configs < 1) {
-		Com_Error(ERR_FATAL, "GLimp_Init: eglChooseConfig failed");
-		return;
+		depth_size = 16;
+		config_attribs[9] = 16;
+		if (!eglChooseConfig(s_display, config_attribs, &egl_config, 1, &num_configs)
+			|| num_configs < 1) {
+			Com_Error(ERR_FATAL, "GLimp_Init: eglChooseConfig failed");
+			return;
+		}
 	}
+	eglGetConfigAttrib(s_display, egl_config, EGL_DEPTH_SIZE, &depth_size);
+	Com_Printf("PS4 GL: EGL window depthBits = %d\n", depth_size);
 
 	/* Piglet's EGLNativeWindowType is exactly this 16-byte layout. */
 	static struct { uint32_t id; uint32_t w; uint32_t h; uint32_t pad; } s_render_window;
@@ -239,7 +247,7 @@ void GLimp_Init(qboolean fixedFunction)
 	glConfig.vidWidth = width;
 	glConfig.vidHeight = height;
 	glConfig.colorBits = 32;
-	glConfig.depthBits = 0;
+	glConfig.depthBits = depth_size;
 	glConfig.stencilBits = 0;
 	glConfig.isFullscreen = qtrue;
 	glConfig.windowAspect = (float)width / (float)height;
