@@ -17,6 +17,8 @@
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
 #include "../sys/sys_local.h"
+#include "wiiu_sys_protos.h"
+#include "../sys/sys_local.h"
 
 #define MAX_FOUND_FILES 0x1000
 

@@ -163,6 +163,9 @@ static void gx2_route_finish(void)
 
 static void gx2_route_disableclientstate(GLenum array) { if (array == GL_COLOR_ARRAY) GX2BE_SetColorPtr(NULL, 0); }
 
+void QGL_Init(void);
+void QGL_Shutdown(void);
+
 void QGL_Init(void)
 {
 	qglBindTexture          = (void(*)(GLenum,GLuint))gx2_noop_uu;
