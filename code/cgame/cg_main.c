@@ -894,11 +894,7 @@ static void CG_RegisterGraphics(void) {
 
 	CG_LoadingString(cgs.mapname);
 
-	{
-	int t_wm0 = trap_Milliseconds();
 	trap_R_LoadWorldMap(cgs.mapname);
-	CG_Printf("[TRACE] trap_R_LoadWorldMap(%s): %d ms\n", cgs.mapname, trap_Milliseconds() - t_wm0);
-	}
 
 	// precache status bar pics
 	CG_LoadingString("game media");
@@ -1142,7 +1138,6 @@ static void CG_RegisterGraphics(void) {
 				CG_RegisterItemVisuals(i);
 			}
 		}
-		CG_Printf("[TRACE] CG_RegisterItemVisuals: %d ms\n", trap_Milliseconds() - t_it0);
 	}
 
 	// surface damage marks
@@ -1362,21 +1357,11 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
 	CG_LoadingString("sounds");
 
 	CG_RegisterSounds();
-#ifdef __PS4__
-	t_cg1 = trap_Milliseconds();
-	CG_Printf("[VRAM-DIAG] CG_RegisterSounds: %d ms\n", t_cg1 - t_cg0);
-	t_cg0 = t_cg1;
-#endif
 	CG_ChangeLoadingProgress(0.5f);
 
 	CG_LoadingString("graphics");
 
 	CG_RegisterGraphics();
-#ifdef __PS4__
-	t_cg1 = trap_Milliseconds();
-	CG_Printf("[VRAM-DIAG] CG_RegisterGraphics: %d ms\n", t_cg1 - t_cg0);
-	t_cg0 = t_cg1;
-#endif
 	CG_ChangeLoadingProgress(0.8f);
 
 	if (IsSyc() || cg_buildScript.integer) {
@@ -1402,10 +1387,6 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
 
 	Init_SpriteParticles();
 
-#ifdef __PS4__
-	CG_Printf("[VRAM-DIAG] Pre-Clients (Spray/Lensflare): %d ms\n", trap_Milliseconds() - t_cg0);
-	t_cg0 = trap_Milliseconds();
-#endif
 	CG_LoadingString("clients");
 
 	CG_RegisterClients(); // if low on memory, some clients will be deferred

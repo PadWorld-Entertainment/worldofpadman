@@ -2789,7 +2789,7 @@ void RE_LoadWorldMap(const char *name) {
 	R_LoadLightmaps(&header->lumps[LUMP_LIGHTMAPS], &header->lumps[LUMP_SURFACES]);
 	R_LoadPlanes(&header->lumps[LUMP_PLANES]);
 	R_LoadFogs(&header->lumps[LUMP_FOGS], &header->lumps[LUMP_BRUSHES], &header->lumps[LUMP_BRUSHSIDES]);
-	{ int t0 = ri.Milliseconds(); R_LoadSurfaces(&header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES]); ri.Printf(PRINT_ALL, "[BSP-TIMING] R_LoadSurfaces: %d ms\n", ri.Milliseconds() - t0); }
+	R_LoadSurfaces(&header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES]);
 	R_LoadMarksurfaces(&header->lumps[LUMP_LEAFSURFACES]);
 	R_LoadNodesAndLeafs(&header->lumps[LUMP_NODES], &header->lumps[LUMP_LEAFS]);
 	R_LoadSubmodels(&header->lumps[LUMP_MODELS]);
@@ -2798,7 +2798,7 @@ void RE_LoadWorldMap(const char *name) {
 	R_LoadWorldSun();
 
 	// determine vertex light directions
-	{ int t0 = ri.Milliseconds(); R_CalcVertexLightDirs(); ri.Printf(PRINT_ALL, "[BSP-TIMING] R_CalcVertexLightDirs: %d ms\n", ri.Milliseconds() - t0); }
+	R_CalcVertexLightDirs();
 
 	// determine which parts of the map are in sunlight
 	if (0) {

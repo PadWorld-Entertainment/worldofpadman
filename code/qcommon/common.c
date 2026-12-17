@@ -1521,7 +1521,6 @@ static void Com_InitHunkMemory(void) {
 
 #ifdef __PS4__
 	if (s_hunkTotal > 128 * 1024 * 1024) s_hunkTotal = 128 * 1024 * 1024;
-	printf("[VRAM-DIAG] Com_InitMemory: s_hunkTotal=%d MB\n", s_hunkTotal / (1024 * 1024));
 #endif
 	s_hunkData = calloc(s_hunkTotal + 31, 1);
 	if (!s_hunkData) {
@@ -2498,14 +2497,10 @@ void Com_Init(char *commandLine) {
 #ifdef __WIIU__
 	extern void WHBLogPrintf(const char *fmt, ...);
 	int t0 = Sys_Milliseconds(), t1;
-#elif defined(__PS4__)
-	int t0 = Sys_Milliseconds(), t1;
 #endif
 	FS_InitFilesystem();
 #ifdef __WIIU__
 	t1 = Sys_Milliseconds(); WHBLogPrintf("[PROF-LOAD] FS_Init: %d ms", t1 - t0); t0 = t1;
-#elif defined(__PS4__)
-	t1 = Sys_Milliseconds(); printf("[PROF-LOAD] FS_Init: %d ms\n", t1 - t0); t0 = t1;
 #endif
 
 	Com_InitJournaling();
@@ -2624,8 +2619,6 @@ void Com_Init(char *commandLine) {
 
 #ifdef __WIIU__
 	t1 = Sys_Milliseconds(); WHBLogPrintf("[PROF-LOAD] Sys+CL_Init: %d ms", t1 - t0); t0 = t1;
-#elif defined(__PS4__)
-	t1 = Sys_Milliseconds(); printf("[PROF-LOAD] Sys+CL_Init: %d ms\n", t1 - t0); t0 = t1;
 #endif
 	// start in full screen ui mode
 	Cvar_Set("r_uiFullScreen", "1");
@@ -2633,8 +2626,6 @@ void Com_Init(char *commandLine) {
 	CL_StartHunkUsers(qfalse);
 #ifdef __WIIU__
 	t1 = Sys_Milliseconds(); WHBLogPrintf("[PROF-LOAD] StartHunkUsers(UI): %d ms", t1 - t0);
-#elif defined(__PS4__)
-	t1 = Sys_Milliseconds(); printf("[PROF-LOAD] StartHunkUsers(UI): %d ms\n", t1 - t0);
 #endif
 
 	// make sure single player is off by default

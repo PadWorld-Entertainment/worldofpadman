@@ -1272,10 +1272,8 @@ static void UI_DrawMenu(menuframework_s *menu) {
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.preferencesbg);
 				}
 				if (menu->bgparts & BGP_STARTSERVER) {
-					if (!uis.startserverbg) {
+					if (!uis.startserverbg)
 						uis.startserverbg = trap_R_RegisterShaderNoMip("menu/bg/startserver");
-						Com_Printf("[TRACE] startserverbg handle=%d\n", uis.startserverbg);
-					}
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.startserverbg);
 				}
 				if (menu->bgparts & BGP_SELECTBOTS) {

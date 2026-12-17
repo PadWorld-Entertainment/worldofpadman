@@ -1532,6 +1532,8 @@ void R_Init(void) {
 	if (r_depthPrepass) { r_depthPrepass->integer = 0; r_depthPrepass->value = 0.0f; }
 	if (r_hdr) { r_hdr->integer = 0; r_hdr->value = 0.0f; }
 	ri.Cvar_Set("r_picmip", "1");
+	ri.Cvar_Set("r_specularMapping", "0");
+	if (r_specularMapping) { r_specularMapping->integer = 0; r_specularMapping->value = 0.0f; }
 	ri.Cvar_Set("r_flares", "0");
 	ri.Cvar_Set("r_mapOverBrightBits", "2");
 	ri.Cvar_Set("r_normalMapping", "0");

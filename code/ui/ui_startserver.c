@@ -636,8 +636,6 @@ static void UI_StartServer_MenuInit(void) {
 	int x;
 	int y;
 
-	int t_ss0 = trap_Milliseconds();
-	Com_Printf("[TRACE] UI_StartServer_MenuInit start\n");
 	// zero set all our globals
 	memset(&s_startserver, 0, sizeof(startserver_t));
 
@@ -645,7 +643,6 @@ static void UI_StartServer_MenuInit(void) {
 		s_startserver.maploop[i] = -1;
 
 	UI_StartServer_Cache();
-	Com_Printf("[TRACE] UI_StartServer_Cache done (+%d ms)\n", trap_Milliseconds() - t_ss0);
 
 	s_startserver.menu.wrapAround = qtrue;
 	s_startserver.menu.fullscreen = qtrue;
@@ -918,9 +915,7 @@ UI_StartServerMenu
 =================
 */
 void UI_StartServerMenu(qboolean multiplayer) {
-	int t_ssm = trap_Milliseconds();
 	UI_StartServer_MenuInit();
-	Com_Printf("[TRACE] UI_StartServerMenu total init (+%d ms)\n", trap_Milliseconds() - t_ssm);
 	s_startserver.multiplayer = multiplayer;
 	UI_PushMenu(&s_startserver.menu);
 }

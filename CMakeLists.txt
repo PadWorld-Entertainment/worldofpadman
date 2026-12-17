@@ -167,7 +167,7 @@ if (APPLE)
 endif()
 
 if(PS4)
-  add_compile_definitions(PRODUCT_VERSION="1.7.1-beta1")
+  add_compile_definitions(PRODUCT_VERSION="1.7-beta1")
 else()
   add_compile_definitions(PRODUCT_VERSION="${CMAKE_PROJECT_VERSION}")
 endif()

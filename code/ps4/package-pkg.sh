@@ -21,7 +21,7 @@ EXTRA_FILES=$(cd "$STAGE" && ls fixes/shaderbin/*.bin 2>/dev/null | tr "\n" " ")
 SFO="$STAGE/sce_sys/param.sfo"
 "$BIN/PkgTool.Core" sfo_new "$SFO"
 "$BIN/PkgTool.Core" sfo_setentry "$SFO" APP_TYPE --type Integer --maxsize 4 --value 1
-"$BIN/PkgTool.Core" sfo_setentry "$SFO" APP_VER --type Utf8 --maxsize 8 --value "01.71"
+"$BIN/PkgTool.Core" sfo_setentry "$SFO" APP_VER --type Utf8 --maxsize 8 --value "01.70"
 "$BIN/PkgTool.Core" sfo_setentry "$SFO" ATTRIBUTE --type Integer --maxsize 4 --value 0x00000042
 "$BIN/PkgTool.Core" sfo_setentry "$SFO" ATTRIBUTE2 --type Integer --maxsize 4 --value 0x00000002
 "$BIN/PkgTool.Core" sfo_setentry "$SFO" CATEGORY --type Utf8 --maxsize 4 --value "gde"
@@ -40,7 +40,7 @@ SFO="$STAGE/sce_sys/param.sfo"
 "$BIN/PkgTool.Core" sfo_setentry "$SFO" SYSTEM_VER --type Integer --maxsize 4 --value 0
 "$BIN/PkgTool.Core" sfo_setentry "$SFO" TITLE --type Utf8 --maxsize 128 --value "World of Padman"
 "$BIN/PkgTool.Core" sfo_setentry "$SFO" TITLE_ID --type Utf8 --maxsize 12 --value "CUSA99517"
-"$BIN/PkgTool.Core" sfo_setentry "$SFO" VERSION --type Utf8 --maxsize 8 --value "01.71"
+"$BIN/PkgTool.Core" sfo_setentry "$SFO" VERSION --type Utf8 --maxsize 8 --value "01.70"
 (cd "$STAGE" && "$BIN/create-gp4" -out pkg.gp4 --content-id="IV0000-CUSA99517_00-WORLDOFPADMAN000" --files "eboot.bin sce_sys/about/right.sprx sce_sys/param.sfo sce_sys/icon0.png sce_sys/pic0.png sce_sys/pic1.png sce_module/libc.prx sce_module/libSceFios2.prx $EXTRA_FILES" && python3 -c "import xml.etree.ElementTree as ET; t=ET.parse('pkg.gp4'); r=t.getroot().find('rootdir'); d=ET.SubElement(r,'dir',{'targ_name':'fixes'}); ET.SubElement(d,'dir',{'targ_name':'shaderbin'}); t.write('pkg.gp4')" && "$BIN/PkgTool.Core" pkg_build pkg.gp4 "$BUILD_DIR")
 mv -f "$BUILD_DIR/IV0000-CUSA99517_00-WORLDOFPADMAN000.pkg" "$BUILD_DIR/CUSA99517.pkg"
 echo "Built $BUILD_DIR/CUSA99517.pkg"
