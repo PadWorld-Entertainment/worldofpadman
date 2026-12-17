@@ -13,4 +13,7 @@ int  WiiU_Input_QuitPressed(void);
 /* Stop rumble immediately (ProcUI RELEASE callback) so backgrounding never leaves it buzzing. */
 void WiiU_Input_ReleaseForeground(void);
 
+void WiiU_SetRumble(int durationMs);
+int  WiiU_Input_NunchukActive(void);
+
 #endif /* WIIU_INPUT_H */
