@@ -1537,6 +1537,10 @@ void R_Init(void) {
 	ri.Cvar_Set("r_flares", "0");
 	ri.Cvar_Set("r_mapOverBrightBits", "2");
 	ri.Cvar_Set("r_normalMapping", "0");
+	ri.Cvar_Set("r_ext_texture_filter_anisotropic", "1");
+	ri.Cvar_Set("r_ext_max_anisotropy", "4");
+	if (r_ext_texture_filter_anisotropic) { r_ext_texture_filter_anisotropic->integer = 1; r_ext_texture_filter_anisotropic->value = 1.0f; }
+	if (r_ext_max_anisotropy) { r_ext_max_anisotropy->integer = 4; r_ext_max_anisotropy->value = 4.0f; }
 	if (r_normalMapping) { r_normalMapping->integer = 0; r_normalMapping->value = 0.0f; }
 	if (r_flares) { r_flares->integer = 0; r_flares->value = 0.0f; }
 	if (r_mapOverBrightBits) { r_mapOverBrightBits->integer = 2; r_mapOverBrightBits->value = 2.0f; }
