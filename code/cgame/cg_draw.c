@@ -1698,6 +1698,8 @@ static void CG_DrawCrosshair(void) {
 	static float lastPositionX = SCREEN_WIDTH * 0.5f;
 	static float lastPositionY = SCREEN_HEIGHT * 0.5f;
 
+	CG_SetScreenPlacement(PLACE_CENTER, PLACE_CENTER);
+
 	ps = &cg.predictedPlayerState;
 
 	// don't draw crosshair when disabled
