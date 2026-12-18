@@ -1024,7 +1024,6 @@ void WiiU_Input_Init(void)
     if (input_initialized)
         return;
 
-    VPADInit();
     KPADInit();
     WPADEnableURCC(TRUE);
 
@@ -1067,7 +1066,6 @@ void WiiU_Input_Shutdown(void)
     /* Leaving KPAD/VPAD alive at exit stalls the OS finalizers -- cost a whole freeze investigation. */
     if (s_kbdInitialized) { KBDTeardown(); s_kbdInitialized = qfalse; }
     KPADShutdown();
-    VPADShutdown();
     input_initialized = qfalse;
 }
 

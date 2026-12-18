@@ -3469,7 +3469,7 @@ void CL_Init(void) {
 
 	cl_showMouseRate = Cvar_Get("cl_showmouserate", "0", 0);
 
-#ifdef __PS5__
+#if defined(__WIIU__) || defined(__PS5__)
 	cl_allowDownload = Cvar_Get("cl_allowDownload", "1", CVAR_ARCHIVE);
 #else
 	cl_allowDownload = Cvar_Get("cl_allowDownload", "0", CVAR_ARCHIVE);
@@ -3567,7 +3567,11 @@ void CL_Init(void) {
 #endif
 	cl_voipCaptureMult = Cvar_Get("cl_voipCaptureMult", "2.0", CVAR_ARCHIVE);
 	cl_voipUseVAD = Cvar_Get("cl_voipUseVAD", "0", CVAR_ARCHIVE);
+#if defined(__WIIU__) || defined(__PS5__)
+	cl_voipVADThreshold = Cvar_Get("cl_voipVADThreshold", "0.18", CVAR_ARCHIVE);
+#else
 	cl_voipVADThreshold = Cvar_Get("cl_voipVADThreshold", "0.25", CVAR_ARCHIVE);
+#endif
 	cl_voipShowMeter = Cvar_Get("cl_voipShowMeter", "1", CVAR_ARCHIVE);
 
 	cl_voip = Cvar_Get("cl_voip", "1", CVAR_ARCHIVE);

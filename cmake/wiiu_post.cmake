@@ -12,5 +12,5 @@ elseif(EXISTS "${DEVKITPRO}/portlibs/wiiu/lib/libopenal.a" AND EXISTS "${DEVKITP
   target_compile_definitions(${PROJECT_NAME} PRIVATE USE_OPENAL)
   target_link_libraries(${PROJECT_NAME} "${DEVKITPRO}/portlibs/wiiu/lib/libopenal.a" "${DEVKITPRO}/portlibs/wiiu/lib/libSDL2.a" opusfile opus wut)
 endif()
-add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD COMMAND ${ELF2RPL} $<TARGET_FILE:${PROJECT_NAME}> "${CMAKE_BINARY_DIR}/wop-u.rpx" COMMENT "Generating wop-u.rpx")
-add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD COMMAND ${WUHBTOOL} "${CMAKE_BINARY_DIR}/wop-u.rpx" "${CMAKE_BINARY_DIR}/wop-u.wuhb" --name "World of Padman" --short-name "World of Padman" --author "Padworld Entertainment" --icon "${ROOT_DIR}/misc/wiiu/wop.png" --tv-image "${ROOT_DIR}/misc/wiiu/bootTvTex.png" --drc-image "${ROOT_DIR}/misc/wiiu/bootDrcTex.png" COMMENT "Generating wop-u.wuhb")
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD COMMAND ${ELF2RPL} $<TARGET_FILE:${PROJECT_NAME}> "${CMAKE_BINARY_DIR}/wop.rpx" COMMENT "Generating wop.rpx")
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD COMMAND ${WUHBTOOL} "${CMAKE_BINARY_DIR}/wop.rpx" "${CMAKE_BINARY_DIR}/wop.wuhb" --name "World of Padman" --short-name "World of Padman" --author "Padworld Entertainment" --icon "${ROOT_DIR}/misc/wiiu/wop.png" --tv-image "${ROOT_DIR}/misc/wiiu/bootTvTex.png" --drc-image "${ROOT_DIR}/misc/wiiu/bootDrcTex.png" COMMENT "Generating wop.wuhb")
