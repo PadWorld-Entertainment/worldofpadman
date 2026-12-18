@@ -813,7 +813,11 @@ void G_LoadBots(void) {
 	int i;
 	int dirlen;
 
+#ifdef __PS5__
+	trap_Cvar_Register(&bot_minplayers, "bot_minplayers", "5", CVAR_SERVERINFO);
+#else
 	trap_Cvar_Register(&bot_minplayers, "bot_minplayers", "0", CVAR_SERVERINFO);
+#endif
 
 	if (!trap_Cvar_VariableIntegerValue("bot_enable")) {
 		return;
