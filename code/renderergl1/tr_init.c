@@ -951,10 +951,11 @@ static void R_Register(void) {
 	r_ext_texture_filter_anisotropic = ri.Cvar_Get("r_ext_texture_filter_anisotropic", "0", CVAR_ARCHIVE | CVAR_LATCH);
 	r_ext_max_anisotropy = ri.Cvar_Get("r_ext_max_anisotropy", "2", CVAR_ARCHIVE | CVAR_LATCH);
 
-	r_picmip = ri.Cvar_Get("r_picmip", "1", CVAR_ARCHIVE | CVAR_LATCH);
 #if defined(__WIIU__)
+	r_picmip = ri.Cvar_Get("r_picmip", "2", CVAR_ARCHIVE | CVAR_LATCH);
 	r_uiMaxSize = ri.Cvar_Get("r_uiMaxSize", "1024", CVAR_ARCHIVE | CVAR_LATCH);
 #else
+	r_picmip = ri.Cvar_Get("r_picmip", "1", CVAR_ARCHIVE | CVAR_LATCH);
 	r_uiMaxSize = ri.Cvar_Get("r_uiMaxSize", "0", CVAR_ARCHIVE | CVAR_LATCH);
 #endif
 	ri.Cvar_CheckRange(r_uiMaxSize, 0, 4096, qtrue);
@@ -981,11 +982,12 @@ static void R_Register(void) {
 	r_customheight = ri.Cvar_Get("r_customheight", "1024", CVAR_ARCHIVE | CVAR_LATCH);
 	r_customPixelAspect = ri.Cvar_Get("r_customPixelAspect", "1", CVAR_ARCHIVE | CVAR_LATCH);
 	r_simpleMipMaps = ri.Cvar_Get("r_simpleMipMaps", "1", CVAR_ARCHIVE | CVAR_LATCH);
-	r_vertexLight = ri.Cvar_Get("r_vertexLight", "0", CVAR_ARCHIVE | CVAR_LATCH);
 	r_uiFullScreen = ri.Cvar_Get("r_uifullscreen", "0", 0);
 #ifdef __WIIU__
-	r_subdivisions = ri.Cvar_Get("r_subdivisions", "16", CVAR_ARCHIVE | CVAR_LATCH);
+	r_vertexLight = ri.Cvar_Get("r_vertexLight", "1", CVAR_ARCHIVE | CVAR_LATCH);
+	r_subdivisions = ri.Cvar_Get("r_subdivisions", "20", CVAR_ARCHIVE | CVAR_LATCH);
 #else
+	r_vertexLight = ri.Cvar_Get("r_vertexLight", "0", CVAR_ARCHIVE | CVAR_LATCH);
 	r_subdivisions = ri.Cvar_Get("r_subdivisions", "4", CVAR_ARCHIVE | CVAR_LATCH);
 #endif
 	r_stereoEnabled = ri.Cvar_Get("r_stereoEnabled", "0", CVAR_ARCHIVE | CVAR_LATCH);
@@ -1007,10 +1009,11 @@ static void R_Register(void) {
 	// archived variables that can change at any time
 	//
 	r_lodCurveError = ri.Cvar_Get("r_lodCurveError", "250", CVAR_ARCHIVE | CVAR_CHEAT);
-	r_lodbias = ri.Cvar_Get("r_lodbias", "0", CVAR_ARCHIVE);
 #ifdef __WIIU__
+	r_lodbias = ri.Cvar_Get("r_lodbias", "2", CVAR_ARCHIVE);
 	r_flares = ri.Cvar_Get("r_flares", "0", CVAR_ARCHIVE);
 #else
+	r_lodbias = ri.Cvar_Get("r_lodbias", "0", CVAR_ARCHIVE);
 	r_flares = ri.Cvar_Get("r_flares", "1", CVAR_ARCHIVE);
 #endif
 	r_znear = ri.Cvar_Get("r_znear", "4", CVAR_CHEAT);
@@ -1033,11 +1036,7 @@ static void R_Register(void) {
 #else
 	r_textureMode = ri.Cvar_Get("r_textureMode", "GL_LINEAR_MIPMAP_LINEAR", CVAR_ARCHIVE);
 #endif
-#ifdef __WIIU__
-	r_swapInterval = ri.Cvar_Get("r_swapInterval", "1", CVAR_ARCHIVE | CVAR_LATCH);
-#else
 	r_swapInterval = ri.Cvar_Get("r_swapInterval", "0", CVAR_ARCHIVE | CVAR_LATCH);
-#endif
 	r_gamma = ri.Cvar_Get("r_gamma", "1", CVAR_ARCHIVE);
 	r_facePlaneCull = ri.Cvar_Get("r_facePlaneCull", "1", CVAR_ARCHIVE);
 

@@ -3460,7 +3460,11 @@ void CL_Init(void) {
 
 	cl_showMouseRate = Cvar_Get("cl_showmouserate", "0", 0);
 
+#ifdef __WIIU__
+	cl_allowDownload = Cvar_Get("cl_allowDownload", "1", CVAR_ARCHIVE);
+#else
 	cl_allowDownload = Cvar_Get("cl_allowDownload", "0", CVAR_ARCHIVE);
+#endif
 
 	cl_conXOffset = Cvar_Get("cl_conXOffset", "0", 0);
 #ifdef __APPLE__
@@ -3548,7 +3552,11 @@ void CL_Init(void) {
 	cl_voipGainDuringCapture = Cvar_Get("cl_voipGainDuringCapture", "0.2", CVAR_ARCHIVE);
 	cl_voipCaptureMult = Cvar_Get("cl_voipCaptureMult", "2.0", CVAR_ARCHIVE);
 	cl_voipUseVAD = Cvar_Get("cl_voipUseVAD", "0", CVAR_ARCHIVE);
+#ifdef __WIIU__
+	cl_voipVADThreshold = Cvar_Get("cl_voipVADThreshold", "0.18", CVAR_ARCHIVE);
+#else
 	cl_voipVADThreshold = Cvar_Get("cl_voipVADThreshold", "0.25", CVAR_ARCHIVE);
+#endif
 	cl_voipShowMeter = Cvar_Get("cl_voipShowMeter", "1", CVAR_ARCHIVE);
 
 	cl_voip = Cvar_Get("cl_voip", "1", CVAR_ARCHIVE);

@@ -726,7 +726,11 @@ void SV_Init(void) {
 	Cvar_Get("sv_keywords", "", CVAR_SERVERINFO);
 	sv_mapname = Cvar_Get("mapname", "nomap", CVAR_SERVERINFO | CVAR_ROM);
 	sv_privateClients = Cvar_Get("sv_privateClients", "0", CVAR_SERVERINFO);
+#ifdef __WIIU__
+	sv_hostname = Cvar_Get("sv_hostname", "Wii-U-Server", CVAR_SERVERINFO | CVAR_ARCHIVE);
+#else
 	sv_hostname = Cvar_Get("sv_hostname", "noname", CVAR_SERVERINFO | CVAR_ARCHIVE);
+#endif
 	sv_maxclients = Cvar_Get("sv_maxclients", "12", CVAR_SERVERINFO | CVAR_LATCH);
 
 	sv_maxclientsPerIP = Cvar_Get("sv_maxclientsPerIP", "3", CVAR_ARCHIVE);
