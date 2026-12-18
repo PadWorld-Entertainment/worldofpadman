@@ -11,6 +11,21 @@ static cvar_t	*cl_aimAssistAngle;
 static cvar_t	*cl_aimAssistStrength;
 static cvar_t	*cl_aimAssistMaxRate;
 static float	turn180Remaining;
+static char	assistToastText[64];
+static int	assistToastEndMs;
+
+void CL_AssistToast(const char *msg) {
+	if (!msg || !msg[0]) return;
+	Q_strncpyz(assistToastText, msg, sizeof(assistToastText));
+	assistToastEndMs = cls.realtime + 2000;
+}
+
+const char *CL_AssistGetToast(float *alpha) {
+	int rem = assistToastEndMs - cls.realtime;
+	if (rem <= 0 || !assistToastText[0]) return NULL;
+	if (alpha) *alpha = (rem < 500) ? ((float)rem / 500.0f) : 1.0f;
+	return assistToastText;
+}
 
 // The server opts in through serverinfo; stock servers without the key fall back to "not pure".
 static qboolean CL_AssistAllowed( void ) {
@@ -270,6 +285,8 @@ float CL_AssistGetAdsScale(void) {
 }
 #else
 void CL_AssistFrame(void) {}
+void CL_AssistToast(const char *msg) { (void)msg; }
+const char *CL_AssistGetToast(float *alpha) { (void)alpha; return NULL; }
 void CL_AssistInit(void) {}
 void CL_AssistShutdown(void) {}
 float CL_AssistGetAdsScale(void) { return 1.0f; }
