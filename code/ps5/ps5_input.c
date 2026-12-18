@@ -86,6 +86,7 @@ static cvar_t *stick_move_deadzone;
 static cvar_t *stick_move_curve;
 static cvar_t *stick_look_deadzone;
 static cvar_t *stick_look_curve;
+static cvar_t *trigger_deadzone;
 static cvar_t *stick_menu_speed;
 static cvar_t *in_ps5Mouse;
 static cvar_t *in_ps5MouseSpeed;
@@ -471,6 +472,7 @@ void IN_Init( void *windowData )
 	stick_move_curve    = Cvar_Get( "stick_move_curve",    "1.0",  CVAR_ARCHIVE );
 	stick_look_deadzone = Cvar_Get( "stick_look_deadzone", "0.15", CVAR_ARCHIVE );
 	stick_look_curve    = Cvar_Get( "stick_look_curve",    "1.0",  CVAR_ARCHIVE );
+	trigger_deadzone    = Cvar_Get( "trigger_deadzone",    "0.25", CVAR_ARCHIVE );
 	stick_menu_speed    = Cvar_Get( "stick_menu_speed",    "6.0",  CVAR_ARCHIVE );
 	in_ps5Mouse         = Cvar_Get( "in_ps5Mouse",         "1",    CVAR_ARCHIVE );
 	in_ps5MouseSpeed    = Cvar_Get( "in_ps5MouseSpeed",    "1.0",  CVAR_ARCHIVE );
@@ -562,9 +564,13 @@ void IN_Frame( void )
 
 	pad_poll( &pad );
 	held = pad.held;
-	if ( pad.l2 > 0.35f )
+	float trigDZ = trigger_deadzone ? trigger_deadzone->value : 0.25f;
+	if ( trigDZ < 0.0f ) trigDZ = 0.0f;
+	if ( trigDZ > 0.95f ) trigDZ = 0.95f;
+
+	if ( pad.l2 > trigDZ )
 		held |= PAD_L2;
-	if ( pad.r2 > 0.25f )
+	if ( pad.r2 > trigDZ )
 		held |= PAD_R2;
 
 	triggered = held & ~prev_held;
