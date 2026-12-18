@@ -153,6 +153,8 @@ static float        cursor_accum_x, cursor_accum_y;
 
 /* Touch screen state */
 static qboolean     touch_prev_valid;
+static int          touch_snap_phase;
+static qboolean     touch_menu_down;
 static uint16_t     touch_prev_x, touch_prev_y;
 
 /* Separate touch edge for the OSK -- it wants taps, not the look-delta model. */
@@ -561,35 +563,63 @@ static void PollVPAD(qboolean in_menu)
         InjectAxis(AXIS_PITCH,  FilterStick(-ry, stick_look_deadzone->value, stick_look_curve->value),  &vpad_prev_axis[3]);
     }
 
-    /* Touch screen -> SE_MOUSE (delta model, clamped) */
+    /* Touch screen -> SE_MOUSE (absolute positioning in menus, delta model in game) */
     VPADTouchData tp;
-    VPADGetTPCalibratedPoint(VPAD_CHAN_0, &tp, &status.tpNormal);
+    VPADGetTPCalibratedPointEx(VPAD_CHAN_0, VPAD_TP_854X480, &tp, &status.tpNormal);
 
     if (tp.touched && tp.validity == VPAD_VALID) {
-        if (touch_prev_valid) {
-            int tdx = (int)tp.x - (int)touch_prev_x;
-            int tdy = (int)tp.y - (int)touch_prev_y;
+        if (in_menu) {
+            int tx = (int)tp.x;
+            int ty = (int)tp.y;
+            if (tx < 0) tx = 0; else if (tx > 854) tx = 854;
+            if (ty < 0) ty = 0; else if (ty > 480) ty = 480;
 
-            /* Clamp to prevent jumps when finger re-lands */
-            if (tdx > 40) tdx = 40;
-            if (tdx < -40) tdx = -40;
-            if (tdy > 40) tdy = 40;
-            if (tdy < -40) tdy = -40;
-
-            int mx = ScaleTouchDelta(tdx, touch_sensitivity->value, touch_accel->value);
-            int my = ScaleTouchDelta(tdy, touch_sensitivity->value, touch_accel->value);
-
-            if (mx || my) {
-                if (in_menu)
-                    menu_cursor_active = qtrue;
-                Com_QueueEvent(0, SE_MOUSE, mx, my, 0, NULL);
+            menu_cursor_active = qtrue;
+            if (!touch_prev_valid) {
+                touch_snap_phase = 1;
+                Com_QueueEvent(0, SE_MOUSE, -1200, -1200, 0, NULL);
+            } else if (touch_snap_phase == 1) {
+                touch_snap_phase = 0;
+                Com_QueueEvent(0, SE_MOUSE, tx, ty, 0, NULL);
+            } else {
+                int mx = tx - (int)touch_prev_x;
+                int my = ty - (int)touch_prev_y;
+                if (mx || my)
+                    Com_QueueEvent(0, SE_MOUSE, mx, my, 0, NULL);
             }
+            touch_prev_valid = qtrue;
+            touch_menu_down = qtrue;
+            touch_prev_x = (uint16_t)tx;
+            touch_prev_y = (uint16_t)ty;
+        } else {
+            if (touch_prev_valid) {
+                int tdx = (int)tp.x - (int)touch_prev_x;
+                int tdy = (int)tp.y - (int)touch_prev_y;
+
+                /* Clamp to prevent jumps when finger re-lands */
+                if (tdx > 40) tdx = 40;
+                if (tdx < -40) tdx = -40;
+                if (tdy > 40) tdy = 40;
+                if (tdy < -40) tdy = -40;
+
+                int mx = ScaleTouchDelta(tdx, touch_sensitivity->value, touch_accel->value);
+                int my = ScaleTouchDelta(tdy, touch_sensitivity->value, touch_accel->value);
+
+                if (mx || my)
+                    Com_QueueEvent(0, SE_MOUSE, mx, my, 0, NULL);
+            }
+            touch_prev_valid = qtrue;
+            touch_prev_x = tp.x;
+            touch_prev_y = tp.y;
         }
-        touch_prev_valid = qtrue;
-        touch_prev_x = tp.x;
-        touch_prev_y = tp.y;
     } else {
+        if (in_menu && touch_menu_down) {
+            Com_QueueEvent(0, SE_KEY, K_MOUSE1, qtrue, 0, NULL);
+            Com_QueueEvent(0, SE_KEY, K_MOUSE1, qfalse, 0, NULL);
+        }
         touch_prev_valid = qfalse;
+        touch_snap_phase = 0;
+        touch_menu_down = qfalse;
     }
 
 }
