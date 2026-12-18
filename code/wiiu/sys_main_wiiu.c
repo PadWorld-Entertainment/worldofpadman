@@ -30,6 +30,7 @@
 #include "wiiu_workers.h"
 /* Exit-only teardown, never vid_restart -- must run before ProcUIShutdown() or it hangs. */
 void GLimp_ShutdownFinal(void);
+void WHBGfxOnResume(void);
 #endif
 
 void  CON_Init(void);
@@ -315,7 +316,14 @@ int main(int argc, char **argv)
 			GX2BE_DiagAcquired();
 		}
 #endif
-		CON_SetForeground(qtrue);
+		if (inited && !CON_IsForeground()) {
+			CON_SetForeground(qtrue);
+#ifndef DEDICATED
+			WHBGfxOnResume();
+#endif
+		} else {
+			CON_SetForeground(qtrue);
+		}
 
 		if (!inited) {
 			inited = qtrue;

@@ -309,16 +309,9 @@ void NET_Init(void)
 void NET_Shutdown(void)
 {
 	NET_Config(qfalse);
-
-	/* Cancel somemopt donation wait BEFORE socket_lib_finish(), otherwise socket_lib_finish() deadlocks waiting on the detached donation thread. */
-	Com_Printf("NET_Shutdown: cancelling somemopt donation wait...\n");
-	{
-		int r = somemopt(SOMEMOPT_REQUEST_CANCEL_WAIT, NULL, 0, SOMEMOPT_FLAGS_NONE);
-		Com_Printf("NET_Shutdown: somemopt(CANCEL_WAIT) ret=%d errno=%d\n", r, errno);
-	}
-
+	somemopt(SOMEMOPT_REQUEST_CANCEL_WAIT, NULL, 0, SOMEMOPT_FLAGS_NONE);
 	OSSleepTicks(OSMillisecondsToTicks(50));
-	socket_lib_finish();
+	/* Skip socket_lib_finish(): it blocks indefinitely on exit when nsysnet sockets/somemopt were active. */
 
 	if (ac_connected)
 	{

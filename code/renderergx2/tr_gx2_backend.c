@@ -1495,12 +1495,12 @@ static void GX2BE_DrawDrcMap(const gx2drcmapframe_t *f)
  * so any frame over 16.7 ms fell to 30 FPS under vsync. GX2BE_WaitGpu guards the reuse. */
 static void GX2BE_SubmitFrame(void)
 {
+	GX2SetTVEnable(TRUE);
+	GX2SetDRCEnable(TRUE);
 	GX2SwapScanBuffers();
 	GX2Flush();
 	s_gpuFrameTs = GX2GetLastSubmittedTimeStamp();
 	s_gpuPending = qtrue;
-	GX2SetTVEnable(TRUE);
-	GX2SetDRCEnable(TRUE);
 }
 
 void GLimp_EndFrame(void)
@@ -1517,8 +1517,7 @@ void GLimp_EndFrame(void)
 	GX2BE_FlushBatch();
 
 	GX2BE_UpdateTVConnected();
-	if (s_tvConnected)
-		WHBGfxFinishRenderTV();
+	WHBGfxFinishRenderTV();
 
 #ifdef WIIU_DEBUG_LOG
 	{
@@ -1541,6 +1540,14 @@ void GLimp_EndFrame(void)
 		WHBGfxFinishRenderDRC();
 	} else if (s_tvTexReady) {
 		GX2ColorBuffer *cb = WHBGfxGetTVColourBuffer();
+		if (cb && cb->surface.image && cb->surface.image != s_tvTex.surface.image) {
+			memset(&s_tvTex, 0, sizeof(s_tvTex));
+			s_tvTex.surface = cb->surface;
+			s_tvTex.viewFirstMip = 0; s_tvTex.viewNumMips = 1;
+			s_tvTex.viewFirstSlice = 0; s_tvTex.viewNumSlices = 1;
+			s_tvTex.compMap = 0x00010203;
+			GX2InitTextureRegs(&s_tvTex);
+		}
 
 		WHBGfxBeginRenderDRC();
 
