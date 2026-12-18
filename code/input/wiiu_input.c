@@ -409,11 +409,11 @@ static void AimAssistCombo(uint32_t *trigger, uint32_t *release, uint32_t hold,
         lastMode = mode;
         Cvar_Set("cl_aimAssist", "0");
         Com_Printf("DISABLED AIM ASSIST\n");
-        CL_AssistToast("DISABLED AIM ASSIST");
+        CL_AssistToast("^1DISABLED AIM ASSIST");
     } else {
         Cvar_Set("cl_aimAssist", va("%d", lastMode));
         Com_Printf("ENABLED AIM ASSIST\n");
-        CL_AssistToast("ENABLED AIM ASSIST");
+        CL_AssistToast("^2ENABLED AIM ASSIST");
     }
     WiiU_SetRumble(150);
 
