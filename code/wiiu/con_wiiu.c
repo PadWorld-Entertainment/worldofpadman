@@ -19,6 +19,8 @@
 
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
+#include "../sys/sys_local.h"
+#include "wiiu_sys_protos.h"
 
 #define WIIU_LOG_PATH "fs:/vol/external01/wop/log.txt"
 

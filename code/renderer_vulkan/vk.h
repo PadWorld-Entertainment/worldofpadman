@@ -15,8 +15,14 @@
 #define VERTEX_BUFFER_SIZE (4 * 1024 * 1024) /* by default */
 #define VERTEX_BUFFER_SIZE_HI (8 * 1024 * 1024)
 
+#ifdef __PS5__
+#define STAGING_BUFFER_SIZE (32 * 1024 * 1024)
+#define STAGING_BUFFER_SIZE_HI (32 * 1024 * 1024)
+#define USE_UPLOAD_QUEUE
+#else
 #define STAGING_BUFFER_SIZE (2 * 1024 * 1024)	  /* by default */
 #define STAGING_BUFFER_SIZE_HI (24 * 1024 * 1024) /* enough for max.texture size upload with all mip levels at once */
+#endif
 
 #define IMAGE_CHUNK_SIZE (32 * 1024 * 1024)
 #define MAX_IMAGE_CHUNKS 56
@@ -409,6 +415,8 @@ typedef struct vk_tess_s {
 
 	VkDescriptorSet material_descriptor;
 	VkPipelineLayout active_pipeline_layout;
+	float mvp[16];
+	qboolean mvp_valid;
 
 	Vk_Depth_Range depth_range;
 	VkPipeline last_pipeline;

@@ -2,7 +2,7 @@
 #ifdef __PS5__
 #define VK_FENCE_TIMEOUT_NS UINT64_MAX
 #else
-#define VK_FENCE_TIMEOUT_NS (VK_FENCE_TIMEOUT_NS)
+#define VK_FENCE_TIMEOUT_NS (5 * 1000000000ULL)
 #endif
 #include "vk.h"
 #include "vk_platform_sdl.h"
@@ -8857,6 +8857,7 @@ void vk_clear_depth(qboolean clear_stencil) {
 
 void vk_update_mvp(const float *m) {
 	float push_constants[16]; // mvp transform
+	VkPipelineLayout layout;
 
 	//
 	// Specify push constants.
@@ -8866,7 +8867,11 @@ void vk_update_mvp(const float *m) {
 	else
 		get_mvp_transform(push_constants);
 
-	qvkCmdPushConstants(vk.cmd->command_buffer, vk.pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0,
+	Com_Memcpy(vk.cmd->mvp, push_constants, sizeof(push_constants));
+	vk.cmd->mvp_valid = qtrue;
+
+	layout = vk.cmd->active_pipeline_layout ? vk.cmd->active_pipeline_layout : vk.pipeline_layout;
+	qvkCmdPushConstants(vk.cmd->command_buffer, layout, VK_SHADER_STAGE_VERTEX_BIT, 0,
 						sizeof(push_constants), push_constants);
 
 	vk.stats.push_size += sizeof(push_constants);
@@ -9446,6 +9451,11 @@ void vk_bind_pipeline(uint32_t pipeline) {
 			}
 		}
 		vk.cmd->active_pipeline_layout = new_layout;
+		if (vk.cmd->mvp_valid) {
+			qvkCmdPushConstants(vk.cmd->command_buffer, new_layout, VK_SHADER_STAGE_VERTEX_BIT, 0,
+								sizeof(vk.cmd->mvp), vk.cmd->mvp);
+			vk.stats.push_size += sizeof(vk.cmd->mvp);
+		}
 	}
 
 	vkpipe = vk_gen_pipeline(pipeline);

@@ -15,7 +15,7 @@ endif()
 include("${PS5_PAYLOAD_SDK}/toolchain/prospero.cmake")
 
 add_compile_definitions(__PS5__ PS5 USE_VULKAN_API NO_VM_COMPILED USE_CODEC_VORBIS)
-add_compile_options(-fno-omit-frame-pointer -fno-strict-aliasing -fno-fast-math)
+add_compile_options(-fno-omit-frame-pointer -fno-strict-aliasing -fno-fast-math -Wno-unreachable-code-generic-assoc -Wno-implicit-const-int-float-conversion)
 
 set(BUILD_CLIENT ON CACHE BOOL "" FORCE)
 set(BUILD_SERVER OFF CACHE BOOL "" FORCE)

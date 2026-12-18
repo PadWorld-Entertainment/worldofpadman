@@ -1,3 +1,4 @@
+#include "wiiu_sys_protos.h"
 /*
  * ioQuake3-U — Wii U native (wut / GX2) port
  * code/wiiu/net_wiiu.c -- UDP/IPv4 over nsysnet, since wut has no if.h/ifaddrs.h
