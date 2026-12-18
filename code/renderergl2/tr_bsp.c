@@ -736,7 +736,6 @@ static void ParseFace(const dsurface_t *ds, const drawVert_t *verts, float *hdrV
 
 	surf->data = (surfaceType_t *)cv;
 
-#ifndef __PS4__
 	// Calculate tangent spaces
 	{
 		srfVert_t *dv[3];
@@ -749,7 +748,6 @@ static void ParseFace(const dsurface_t *ds, const drawVert_t *verts, float *hdrV
 			R_CalcTangentVectors(dv);
 		}
 	}
-#endif
 }
 
 /*
@@ -887,7 +885,6 @@ static void ParseTriSurf(const dsurface_t *ds, const drawVert_t *verts, float *h
 		cv->numIndexes -= badTriangles * 3;
 	}
 
-#ifndef __PS4__
 	// Calculate tangent spaces
 	{
 		srfVert_t *dv[3];
@@ -900,7 +897,6 @@ static void ParseTriSurf(const dsurface_t *ds, const drawVert_t *verts, float *h
 			R_CalcTangentVectors(dv);
 		}
 	}
-#endif
 }
 
 /*
@@ -1830,13 +1826,11 @@ static void R_LoadSurfaces(const lump_t *surfs, const lump_t *verts, const lump_
 		ri.FS_FreeFile(hdrVertColors);
 	}
 
-#ifndef __PS4__
 #ifdef PATCH_STITCHING
 	R_StitchAllPatches();
 #endif
 
 	R_FixSharedVertexLodError();
-#endif
 
 #ifdef PATCH_STITCHING
 	R_MovePatchSurfacesToHunk();

@@ -83,6 +83,7 @@ void GLimp_InitExtraExtensions(void) {
 			const char *exts = (const char *)qglGetString(GL_EXTENSIONS);
 			glRefConfig.shadowSamplers = qfalse;
 			if (exts && strstr(exts, "GL_OES_standard_derivatives")) glRefConfig.standardDerivatives = qtrue;
+			if (exts && strstr(exts, "GL_EXT_texture_filter_anisotropic")) { qglGetIntegerv(0x84FF, &glConfig.maxAnisotropy); if (glConfig.maxAnisotropy > 1) glConfig.textureFilterAnisotropic = qtrue; }
 			if (exts && strstr(exts, "GL_OES_element_index_uint")) { glRefConfig.vaoCacheGlIndexType = GL_UNSIGNED_INT; glRefConfig.vaoCacheGlIndexSize = sizeof(unsigned int); }
 			if (exts && strstr(exts, "GL_EXT_texture_storage")) {
 				qglTexStorage2DEXT = (PFNGLTEXSTORAGE2DEXTPROC)eglGetProcAddress("glTexStorage2DEXT");
