@@ -487,14 +487,26 @@ static void SCR_DrawScreenField(stereoFrame_t stereoFrame) {
 #if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	{
 		extern void Con_OSK_Draw(void);
+		float toastAlpha = 0.0f;
+		const char *toast = CL_AssistGetToast(&toastAlpha);
 		Con_OSK_Draw();
 #ifdef __WIIU__
-		extern void WiiU_GamepadMap_Frame(void);
-		WiiU_GamepadMap_Frame();
+		{
+			extern void WiiU_GamepadMap_Frame(void);
+			WiiU_GamepadMap_Frame();
+		}
 #endif
 #if defined(__PS5__) || defined(__PS4__)
-		{ extern void PS5_Input_DrawOverlay(void); PS5_Input_DrawOverlay(); }
+		{
+			extern void PS5_Input_DrawOverlay(void);
+			PS5_Input_DrawOverlay();
+		}
 #endif
+		if (toast) {
+			vec4_t tc = {1.0f, 0.92f, 0.25f, toastAlpha};
+			int tw = Q_PrintStrlen(toast) * 16;
+			SCR_DrawStringExt((640 - tw) / 2, 120, 16.0f, toast, tc, qfalse, qfalse);
+		}
 	}
 #endif
 }

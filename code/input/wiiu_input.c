@@ -127,6 +127,7 @@ static const buttonMap_t classicButtons[] = {
 #define CLASSIC_BUTTON_COUNT (sizeof(classicButtons) / sizeof(classicButtons[0]))
 
 /* ---- State ---- */
+extern void CL_AssistToast(const char *msg);
 static qboolean     input_initialized;
 static qboolean     quit_pressed;
 
@@ -408,11 +409,12 @@ static void AimAssistCombo(uint32_t *trigger, uint32_t *release, uint32_t hold,
         lastMode = mode;
         Cvar_Set("cl_aimAssist", "0");
         Com_Printf("DISABLED AIM ASSIST\n");
+        CL_AssistToast("^1DISABLED AIM ASSIST");
     } else {
         Cvar_Set("cl_aimAssist", va("%d", lastMode));
         Com_Printf("ENABLED AIM ASSIST\n");
+        CL_AssistToast("^2ENABLED AIM ASSIST");
     }
-    WiiU_SetRumble(150);
     WiiU_SetRumble(150);
 
     InjectKey(K_PAD0_LEFTSHOULDER, qfalse);
@@ -518,9 +520,10 @@ static void PollVPAD(qboolean in_menu)
      * +scores, so the scoreboard blips for a frame -- harmless. */
     if ((status.trigger & VPAD_BUTTON_STICK_R && status.hold & VPAD_BUTTON_STICK_L) ||
         (status.trigger & VPAD_BUTTON_STICK_L && status.hold & VPAD_BUTTON_STICK_R)) {
-        qboolean newState = rumble_enable->integer ? qfalse : qtrue;
+            qboolean newState = rumble_enable->integer ? qfalse : qtrue;
         Cvar_Set("rumble_enable", newState ? "1" : "0");
         Com_Printf(newState ? "ENABLED RUMBLE\n" : "DISABLED RUMBLE\n");
+        CL_AssistToast(newState ? "ENABLED RUMBLE" : "DISABLED RUMBLE");
         if (!newState) {
             VPADStopMotor(VPAD_CHAN_0);
             s_rumbleActive = qfalse;
@@ -1152,10 +1155,12 @@ void IN_Init(void *windowData)
     SetDefaultBind(K_PAD0_B,                "+movedown");     /* crouch */
     SetDefaultBind(K_PAD0_X,                "weapnext");
     SetDefaultBind(K_PAD0_Y,                "weapprev");
-    SetDefaultBind(K_PAD0_LEFTSHOULDER,     "+speed");        /* walk */
+    SetDefaultBind(K_PAD0_LEFTSHOULDER,     "+zoom");         /* zoom */
     SetDefaultBind(K_PAD0_RIGHTSHOULDER,    "+button2");      /* use item */
-    SetDefaultBind(K_PAD0_LEFTTRIGGER,      "+zoom");
+    SetDefaultBind(K_PAD0_LEFTTRIGGER,      "+moveup");       /* jump */
     SetDefaultBind(K_PAD0_RIGHTTRIGGER,     "+attack");       /* fire */
+    if (!Q_stricmp(Key_GetBinding(K_PAD0_LEFTSHOULDER), "+speed")) Key_SetBinding(K_PAD0_LEFTSHOULDER, "+zoom");
+    if (!Q_stricmp(Key_GetBinding(K_PAD0_LEFTTRIGGER), "+zoom")) Key_SetBinding(K_PAD0_LEFTTRIGGER, "+moveup");
 #ifdef ELITEFORCE
     /* EF's cgame reads "+info" for the scoreboard, not Q3's "+scores". */
     SetDefaultBind(K_PAD0_LEFTSTICK_CLICK,  "+info");
