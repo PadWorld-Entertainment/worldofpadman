@@ -1,3 +1,4 @@
+extern void CL_AssistToast( const char *msg );
 #include <math.h>
 #include <string.h>
 #include "../client/client.h"
@@ -256,13 +257,13 @@ static void AimAssistCombo( uint32_t *trigger, uint32_t *release, uint32_t hold 
 		lastMode = mode;
 		Cvar_Set( "cl_aimAssist", "0" );
 		Com_Printf( "^1DISABLED AIM ASSIST\n" );
-		PS5_ShowBanner( "^1DISABLED AIM ASSIST", 1.0f, 0.25f, 0.2f );
+		CL_AssistToast( "DISABLED AIM ASSIST" );
 		
 		pad_light_bar( 255, 64, 0 );
 	} else {
 		Cvar_Set( "cl_aimAssist", va( "%d", lastMode ) );
 		Com_Printf( "^2ENABLED AIM ASSIST\n" );
-		PS5_ShowBanner( "^2ENABLED AIM ASSIST", 0.2f, 1.0f, 0.35f );
+		CL_AssistToast( "ENABLED AIM ASSIST" );
 		
 		pad_light_bar( 0, 255, 64 );
 	}
