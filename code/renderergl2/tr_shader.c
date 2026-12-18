@@ -2131,6 +2131,11 @@ static int CollapseStagesToGLSL(void) {
 				vertexlit = qtrue;
 			}
 
+#ifdef __PS4__
+			if (lightmap && lightmap->bundle[0].tcGen != TCGEN_LIGHTMAP && lightmap->bundle[0].tcGen != TCGEN_BAD) {
+				lightmap = NULL;
+			}
+#endif
 			CollapseStagesToLightall(diffuse, normal, specular, lightmap, diffuselit, vertexlit, parallax, tcgen);
 		}
 
@@ -2780,6 +2785,15 @@ static shader_t *FinishShader(void) {
 	}
 
 	FixFatLightmapTexCoords();
+
+#ifdef __PS4__
+	if (!Q_stricmpn(shader.name, "models/mapobjects/ente/padgold_", 29)) {
+		shader.cullType = CT_FRONT_SIDED;
+		for (int i = 1; i < MAX_SHADER_STAGES; i++) {
+			stages[i].active = qfalse;
+		}
+	}
+#endif
 
 	//
 	// look for multitexture potential

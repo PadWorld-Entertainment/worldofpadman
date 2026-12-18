@@ -39,9 +39,13 @@ set(SRCS
 	../renderercommon/tr_noise.c
 	../renderercommon/tr_shared.c
 
-	../sdl/sdl_gamma.c
-	../sdl/sdl_glimp.c
 )
+if(PS4)
+	list(APPEND SRCS ../ps4/ps4_gamma.c ../ps4/ps4_glimp.c ../ps4/ps4_shaderbin.c ../renderercommon/tr_subs.c)
+else()
+	list(APPEND SRCS ../sdl/sdl_gamma.c ../sdl/sdl_glimp.c)
+endif()
+
 
 set(SHADER_SRCS
 	glsl/bokeh_fp.glsl
@@ -81,8 +85,8 @@ foreach (shader ${SHADER_SRCS})
 	list(APPEND SRCS ${CMAKE_CURRENT_BINARY_DIR}/${shaderfile}.c)
 	set_source_files_properties(${shaderfile}.c PROPERTIES GENERATED TRUE)
 	add_custom_command(OUTPUT ${shaderfile}.c
-		DEPENDS stringify ${CMAKE_CURRENT_SOURCE_DIR}/${shader}
-		COMMAND stringify ${CMAKE_CURRENT_SOURCE_DIR}/${shader} ${CMAKE_CURRENT_BINARY_DIR}/${shaderfile}.c
+		DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${shader}
+		COMMAND ${ROOT_DIR}/build-pc/code/tools/stringify ${CMAKE_CURRENT_SOURCE_DIR}/${shader} ${CMAKE_CURRENT_BINARY_DIR}/${shaderfile}.c
 		COMMENT "Generate c source for ${shader}: ${shaderfile}.c"
 	)
 endforeach()
@@ -102,7 +106,11 @@ if (NOT USE_RENDERER_DLOPEN)
 	set(STATIC TRUE)
 endif()
 wop_add_library(TARGET ${PROJECT_NAME} SRCS ${SRCS} STATIC ${STATIC})
-set(LIBS jpeg zlib SDL2::SDL2)
+if(PS4)
+	set(LIBS jpeg zlib)
+else()
+	set(LIBS jpeg zlib SDL2::SDL2)
+endif()
 if (MSVC)
 	list(APPEND LIBS ws2_32 winmm psapi gdi32 ole32)
 elseif (APPLE)

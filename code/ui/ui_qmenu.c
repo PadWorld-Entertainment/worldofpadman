@@ -1856,11 +1856,11 @@ void Menu_Cache(void) {
 	uis.rb_off = trap_R_RegisterShaderNoMip("menu/art/switch_off");
 
 	uis.whiteShader = trap_R_RegisterShaderNoMip("white");
-	uis.connectbg = trap_R_RegisterShaderNoMip("menu/bg/connect");
-
 	uis.menubgfx = trap_R_RegisterShaderNoMip("menu/bg/menubgfx");
 	uis.mainbgfx = trap_R_RegisterShaderNoMip("menu/bg/mainbgfx");
 	uis.mainbg = trap_R_RegisterShaderNoMip("menu/bg/main");
+#ifndef __PS4__
+	uis.connectbg = trap_R_RegisterShaderNoMip("menu/bg/connect");
 	uis.setupbg = trap_R_RegisterShaderNoMip("menu/bg/setup");
 	uis.systembg = trap_R_RegisterShaderNoMip("menu/bg/system");
 	uis.defaultsbg = trap_R_RegisterShaderNoMip("menu/bg/defaults");
@@ -1874,6 +1874,7 @@ void Menu_Cache(void) {
 	uis.startserverbg = trap_R_RegisterShaderNoMip("menu/bg/startserver");
 	uis.selectbotsbg = trap_R_RegisterShaderNoMip("menu/bg/selectbots");
 	uis.ingamebg = trap_R_RegisterShaderNoMip("menu/bg/ingame");
+#endif
 
 	menuSwitchSound = trap_S_RegisterSound("sound/feedback/menu/switch", qfalse);
 	menuClickSound = trap_S_RegisterSound("sound/feedback/menu/click", qfalse);

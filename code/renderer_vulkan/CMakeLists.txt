@@ -29,7 +29,8 @@ set(SRCS
 	tr_config.c
 	../renderercommon/tr_noise.c
 	ref_import.c
-	vk_create_window_sdl.c
+	$<$<BOOL:${PS5}>:${CMAKE_SOURCE_DIR}/code/ps5/vk_create_window_ps5.c>
+	$<$<NOT:$<BOOL:${PS5}>>:vk_create_window_sdl.c>
 	../renderercommon/tr_font.c
 	../renderercommon/tr_image_bmp.c
 	../renderercommon/tr_image_jpg.c
@@ -47,10 +48,18 @@ endif()
 project(renderer_vulkan)
 wop_add_library(TARGET ${PROJECT_NAME} SRCS ${SRCS})
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(${PROJECT_NAME} jpeg zlib SDL2::SDL2)
+if(PS5)
+	target_link_libraries(${PROJECT_NAME} jpeg zlib)
+else()
+	target_link_libraries(${PROJECT_NAME} jpeg zlib SDL2::SDL2)
+endif()
 if (MSVC)
 	target_link_libraries(${PROJECT_NAME} ws2_32 winmm psapi gdi32 ole32)
 endif()
 if (USE_RENDERER_DLOPEN)
 	target_compile_definitions(${PROJECT_NAME} PRIVATE USE_RENDERER_DLOPEN)
+endif()
+
+if(PS5)
+	target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 endif()

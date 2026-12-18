@@ -1193,6 +1193,8 @@ void UI_UpdateScreen(void) {
 }
 
 void UI_DrawIngameBG(void) {
+	if (!uis.ingamebg)
+		uis.ingamebg = trap_R_RegisterShaderNoMip("menu/bg/ingame");
 	UI_DrawHandlePic(0, 0, SCREEN_WIDTH, 589, uis.ingamebg);
 }
 
@@ -1219,30 +1221,66 @@ static void UI_DrawMenu(menuframework_s *menu) {
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.menubgfx);
 				if (menu->bgparts & BGP_MAIN)
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.mainbg);
-				if (menu->bgparts & BGP_SETUP)
+				if (menu->bgparts & BGP_SETUP) {
+					if (!uis.setupbg)
+						uis.setupbg = trap_R_RegisterShaderNoMip("menu/bg/setup");
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.setupbg);
-				if (menu->bgparts & BGP_SYSTEM)
+				}
+				if (menu->bgparts & BGP_SYSTEM) {
+					if (!uis.systembg)
+						uis.systembg = trap_R_RegisterShaderNoMip("menu/bg/system");
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.systembg);
-				if (menu->bgparts & BGP_DEFAULTS)
+				}
+				if (menu->bgparts & BGP_DEFAULTS) {
+					if (!uis.defaultsbg)
+						uis.defaultsbg = trap_R_RegisterShaderNoMip("menu/bg/defaults");
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.defaultsbg);
-				if (menu->bgparts & BGP_CONTROLS)
+				}
+				if (menu->bgparts & BGP_CONTROLS) {
+					if (!uis.controlsbg)
+						uis.controlsbg = trap_R_RegisterShaderNoMip("menu/bg/controls");
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.controlsbg);
-				if (menu->bgparts & BGP_PLAYER)
+				}
+				if (menu->bgparts & BGP_PLAYER) {
+					if (!uis.playerbg)
+						uis.playerbg = trap_R_RegisterShaderNoMip("menu/bg/player");
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.playerbg);
-				if (menu->bgparts & BGP_SERVERS)
+				}
+				if (menu->bgparts & BGP_SERVERS) {
+					if (!uis.serversbg)
+						uis.serversbg = trap_R_RegisterShaderNoMip("menu/bg/servers");
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.serversbg);
-				if (menu->bgparts & BGP_MODS)
+				}
+				if (menu->bgparts & BGP_MODS) {
+					if (!uis.modsbg)
+						uis.modsbg = trap_R_RegisterShaderNoMip("menu/bg/mods");
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.modsbg);
-				if (menu->bgparts & BGP_DEMOS)
+				}
+				if (menu->bgparts & BGP_DEMOS) {
+					if (!uis.demosbg)
+						uis.demosbg = trap_R_RegisterShaderNoMip("menu/bg/demos");
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.demosbg);
-				if (menu->bgparts & BGP_SPECIFY)
+				}
+				if (menu->bgparts & BGP_SPECIFY) {
+					if (!uis.specifybg)
+						uis.specifybg = trap_R_RegisterShaderNoMip("menu/bg/specify");
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.specifybg);
-				if (menu->bgparts & BGP_PREFERENCES)
+				}
+				if (menu->bgparts & BGP_PREFERENCES) {
+					if (!uis.preferencesbg)
+						uis.preferencesbg = trap_R_RegisterShaderNoMip("menu/bg/preferences");
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.preferencesbg);
-				if (menu->bgparts & BGP_STARTSERVER)
+				}
+				if (menu->bgparts & BGP_STARTSERVER) {
+					if (!uis.startserverbg)
+						uis.startserverbg = trap_R_RegisterShaderNoMip("menu/bg/startserver");
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.startserverbg);
-				if (menu->bgparts & BGP_SELECTBOTS)
+				}
+				if (menu->bgparts & BGP_SELECTBOTS) {
+					if (!uis.selectbotsbg)
+						uis.selectbotsbg = trap_R_RegisterShaderNoMip("menu/bg/selectbots");
 					UI_DrawHandlePic(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.selectbotsbg);
+				}
 			} else {
 				UI_FillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, colorBlack);
 			}

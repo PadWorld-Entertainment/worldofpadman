@@ -1164,7 +1164,20 @@ static void RB_IterateStagesGeneric(const shaderCommands_t *input) {
 
 		GLSL_BindProgram(sp);
 
+#ifdef __PS4__
+		{
+			float mvp[16];
+			Com_Memcpy(mvp, glState.modelviewProjection, sizeof(mvp));
+			if (input->shader->polygonOffset) {
+				mvp[14] -= 0.08f;
+			} else if ((stage > 0) && !(pStage->stateBits & GLS_DEPTHMASK_TRUE)) {
+				mvp[14] -= 0.015f;
+			}
+			GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, mvp);
+		}
+#else
 		GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
+#endif
 		GLSL_SetUniformVec3(sp, UNIFORM_VIEWORIGIN, backEnd.viewParms.or.origin);
 		GLSL_SetUniformVec3(sp, UNIFORM_LOCALVIEWORIGIN, backEnd.or.viewOrigin);
 

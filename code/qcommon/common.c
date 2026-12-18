@@ -1519,6 +1519,9 @@ static void Com_InitHunkMemory(void) {
 		s_hunkTotal = cv->integer * 1024 * 1024;
 	}
 
+#ifdef __PS4__
+	if (s_hunkTotal > 128 * 1024 * 1024) s_hunkTotal = 128 * 1024 * 1024;
+#endif
 	s_hunkData = calloc(s_hunkTotal + 31, 1);
 	if (!s_hunkData) {
 		Com_Error(ERR_FATAL, "Hunk data failed to allocate %i megs", s_hunkTotal / (1024 * 1024));
@@ -2491,7 +2494,14 @@ void Com_Init(char *commandLine) {
 	com_basegame = Cvar_Get("com_basegame", BASEGAME, CVAR_INIT);
 	com_homepath = Cvar_Get("com_homepath", "", CVAR_INIT | CVAR_PROTECTED);
 
+#ifdef __WIIU__
+	extern void WHBLogPrintf(const char *fmt, ...);
+	int t0 = Sys_Milliseconds(), t1;
+#endif
 	FS_InitFilesystem();
+#ifdef __WIIU__
+	t1 = Sys_Milliseconds(); WHBLogPrintf("[PROF-LOAD] FS_Init: %d ms", t1 - t0); t0 = t1;
+#endif
 
 	Com_InitJournaling();
 
@@ -2531,7 +2541,11 @@ void Com_Init(char *commandLine) {
 	//
 	// init commands and vars
 	//
+#ifdef __WIIU__
+	com_altivec = Cvar_Get("com_altivec", "0", CVAR_ROM);
+#else
 	com_altivec = Cvar_Get("com_altivec", "1", CVAR_ARCHIVE);
+#endif
 	com_maxfps = Cvar_Get("com_maxfps", "125", CVAR_ARCHIVE);
 
 	com_logfile = Cvar_Get("logfile", "0", CVAR_TEMP);
@@ -2603,10 +2617,16 @@ void Com_Init(char *commandLine) {
 		}
 	}
 
+#ifdef __WIIU__
+	t1 = Sys_Milliseconds(); WHBLogPrintf("[PROF-LOAD] Sys+CL_Init: %d ms", t1 - t0); t0 = t1;
+#endif
 	// start in full screen ui mode
 	Cvar_Set("r_uiFullScreen", "1");
 
 	CL_StartHunkUsers(qfalse);
+#ifdef __WIIU__
+	t1 = Sys_Milliseconds(); WHBLogPrintf("[PROF-LOAD] StartHunkUsers(UI): %d ms", t1 - t0);
+#endif
 
 	// make sure single player is off by default
 	Cvar_Set("ui_singlePlayerActive", "0");

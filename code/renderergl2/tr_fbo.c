@@ -131,18 +131,24 @@ static void FBO_CreateBuffer(FBO_t *fbo, int format, int index, int multisample)
 
 	case GL_DEPTH_COMPONENT:
 	case GL_DEPTH_COMPONENT16_ARB:
+#if !defined(__ORBIS__) && !defined(__PS4__)
 	case GL_DEPTH_COMPONENT24_ARB:
 	case GL_DEPTH_COMPONENT32_ARB:
+#endif
 		fbo->depthFormat = format;
 		pRenderBuffer = &fbo->depthBuffer;
 		attachment = GL_DEPTH_ATTACHMENT;
 		break;
 
+#if !defined(__ORBIS__) && !defined(__PS4__)
 	case GL_STENCIL_INDEX:
 	case GL_STENCIL_INDEX1:
 	case GL_STENCIL_INDEX4:
+#endif
 	case GL_STENCIL_INDEX8:
+#if !defined(__ORBIS__) && !defined(__PS4__)
 	case GL_STENCIL_INDEX16:
+#endif
 		fbo->stencilFormat = format;
 		pRenderBuffer = &fbo->stencilBuffer;
 		attachment = GL_STENCIL_ATTACHMENT;
@@ -246,8 +252,10 @@ void FBO_Init(void) {
 	R_IssuePendingRenderCommands();
 
 	hdrFormat = GL_RGBA8;
+#if !defined(__ORBIS__) && !defined(__PS4__)
 	if (r_hdr->integer && glRefConfig.textureFloat)
 		hdrFormat = GL_RGBA16F_ARB;
+#endif
 
 	if (glRefConfig.framebufferMultisample)
 		qglGetIntegerv(GL_MAX_SAMPLES, &multisample);
@@ -276,7 +284,11 @@ void FBO_Init(void) {
 	} else if (r_hdr->integer) {
 		tr.renderFbo = FBO_Create("_render", tr.renderDepthImage->width, tr.renderDepthImage->height);
 		FBO_AttachImage(tr.renderFbo, tr.renderImage, GL_COLOR_ATTACHMENT0, 0);
+#if defined(__ORBIS__) || defined(__PS4__)
+		FBO_CreateBuffer(tr.renderFbo, GL_DEPTH_COMPONENT16, 0, 0);
+#else
 		FBO_AttachImage(tr.renderFbo, tr.renderDepthImage, GL_DEPTH_ATTACHMENT, 0);
+#endif
 		R_CheckFBO(tr.renderFbo);
 	}
 
@@ -290,7 +302,11 @@ void FBO_Init(void) {
 	if (tr.screenScratchImage) {
 		tr.screenScratchFbo = FBO_Create("screenScratch", tr.screenScratchImage->width, tr.screenScratchImage->height);
 		FBO_AttachImage(tr.screenScratchFbo, tr.screenScratchImage, GL_COLOR_ATTACHMENT0, 0);
+#if defined(__ORBIS__) || defined(__PS4__)
+		FBO_CreateBuffer(tr.screenScratchFbo, GL_DEPTH_COMPONENT16, 0, 0);
+#else
 		FBO_AttachImage(tr.screenScratchFbo, tr.renderDepthImage, GL_DEPTH_ATTACHMENT, 0);
+#endif
 		R_CheckFBO(tr.screenScratchFbo);
 	}
 
@@ -301,6 +317,7 @@ void FBO_Init(void) {
 		R_CheckFBO(tr.sunRaysFbo);
 	}
 
+#if !defined(__ORBIS__) && !defined(__PS4__)
 	if (MAX_DRAWN_PSHADOWS && tr.pshadowMaps[0]) {
 		for (i = 0; i < MAX_DRAWN_PSHADOWS; i++) {
 			tr.pshadowFbos[i] = FBO_Create(va("_shadowmap%d", i), tr.pshadowMaps[i]->width, tr.pshadowMaps[i]->height);
@@ -324,6 +341,7 @@ void FBO_Init(void) {
 		}
 	}
 
+#endif
 	if (tr.screenShadowImage) {
 		tr.screenShadowFbo = FBO_Create("_screenshadow", tr.screenShadowImage->width, tr.screenShadowImage->height);
 		FBO_AttachImage(tr.screenShadowFbo, tr.screenShadowImage, GL_COLOR_ATTACHMENT0, 0);
@@ -374,7 +392,11 @@ void FBO_Init(void) {
 	if (tr.renderCubeImage) {
 		tr.renderCubeFbo = FBO_Create("_renderCubeFbo", tr.renderCubeImage->width, tr.renderCubeImage->height);
 		FBO_AttachImage(tr.renderCubeFbo, tr.renderCubeImage, GL_COLOR_ATTACHMENT0, 0);
+#if defined(__ORBIS__) || defined(__PS4__)
+		FBO_CreateBuffer(tr.renderCubeFbo, GL_DEPTH_COMPONENT16, 0, 0);
+#else
 		FBO_CreateBuffer(tr.renderCubeFbo, GL_DEPTH_COMPONENT24_ARB, 0, 0);
+#endif
 		R_CheckFBO(tr.renderCubeFbo);
 	}
 

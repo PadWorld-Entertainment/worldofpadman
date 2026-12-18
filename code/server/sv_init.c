@@ -20,15 +20,19 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 
+#if !defined(__WIIU__) && !defined(__PS5__) && !defined(__PS4__)
 #include "SDL_thread.h"
+#endif
 #include "server.h"
 #include "sv_discord.h"
 #include "sv_http.h"
 
+#if !defined(__WIIU__) && !defined(__PS5__) && !defined(__PS4__)
 #ifdef USE_LOCAL_HEADERS
 #include "SDL.h"
 #else
 #include <SDL.h>
+#endif
 #endif
 
 #define MAX_EXTERNAL_ENTITIES_SIZE (256 * 1024)
@@ -465,6 +469,10 @@ void SV_SpawnServer(const char *server, qboolean killBots) {
 	char systemInfo[16384];
 	const char *p;
 
+#ifdef __WIIU__
+	extern void WHBLogPrintf(const char *fmt, ...);
+	int t0 = Sys_Milliseconds(), t1;
+#endif
 	// shut down the existing game if it is running
 	SV_ShutdownGameProgs();
 
@@ -569,6 +577,9 @@ void SV_SpawnServer(const char *server, qboolean killBots) {
 	// media configstring setting should be done during
 	// the loading stage, so connected clients don't have
 	// to load during actual gameplay
+#ifdef __WIIU__
+	t1 = Sys_Milliseconds(); WHBLogPrintf("[PROF-LOAD] SV_Spawn(FS+CM): %d ms", t1 - t0);
+#endif
 	sv.state = SS_LOADING;
 
 	// load and spawn all other entities
@@ -715,7 +726,15 @@ void SV_Init(void) {
 	Cvar_Get("sv_keywords", "", CVAR_SERVERINFO);
 	sv_mapname = Cvar_Get("mapname", "nomap", CVAR_SERVERINFO | CVAR_ROM);
 	sv_privateClients = Cvar_Get("sv_privateClients", "0", CVAR_SERVERINFO);
+#ifdef __WIIU__
+	sv_hostname = Cvar_Get("sv_hostname", "Wii-U-Server", CVAR_SERVERINFO | CVAR_ARCHIVE);
+#elif defined(__PS5__)
+	sv_hostname = Cvar_Get("sv_hostname", "PS5-Server", CVAR_SERVERINFO | CVAR_ARCHIVE);
+#elif defined(__PS4__)
+	sv_hostname = Cvar_Get("sv_hostname", "PS4-Server", CVAR_SERVERINFO | CVAR_ARCHIVE);
+#else
 	sv_hostname = Cvar_Get("sv_hostname", "noname", CVAR_SERVERINFO | CVAR_ARCHIVE);
+#endif
 	sv_maxclients = Cvar_Get("sv_maxclients", "12", CVAR_SERVERINFO | CVAR_LATCH);
 
 	sv_maxclientsPerIP = Cvar_Get("sv_maxclientsPerIP", "3", CVAR_ARCHIVE);
@@ -733,6 +752,9 @@ void SV_Init(void) {
 	Cvar_Get("sv_cheats", "1", CVAR_SYSTEMINFO | CVAR_ROM);
 	sv_serverid = Cvar_Get("sv_serverid", "0", CVAR_SYSTEMINFO | CVAR_ROM);
 	sv_pure = Cvar_Get("sv_pure", "1", CVAR_SYSTEMINFO);
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
+	Cvar_Set("sv_pure", "0");
+#endif
 #ifdef USE_VOIP
 	sv_voip = Cvar_Get("sv_voip", "1", CVAR_LATCH);
 	Cvar_CheckRange(sv_voip, 0, 1, qtrue);

@@ -82,14 +82,42 @@ static qboolean winsockInitialized = qfalse;
 #ifdef HAVE_POLL
 #include <poll.h>
 #endif
-#if !defined(__sun) && !defined(__sgi)
+#if !defined(__sun) && !defined(__sgi) && !defined(__PS4__) && !defined(__ORBIS__)
 #include <ifaddrs.h>
 #endif
 
 #ifdef __sun
 #include <sys/filio.h>
 #endif
-
+#if defined(__PS4__) || defined(__ORBIS__)
+#include "../ps4/ps4_net.h"
+#ifndef SOL_SOCKET
+#define SOL_SOCKET 0xffff
+#endif
+#ifndef SO_BROADCAST
+#define SO_BROADCAST 0x0020
+#endif
+#ifndef FIONBIO
+#define FIONBIO 0x8004667e
+#endif
+#undef socket
+#undef bind
+#undef sendto
+#undef recvfrom
+#undef setsockopt
+#define socket(af, type, proto) PS4_NetSocket("wop", (af), (type), (proto))
+#define bind(fd, addr, addrlen) PS4_NetBind((fd), (addr), (uint32_t)(addrlen))
+#define sendto(fd, buf, len, flags, addr, addrlen) PS4_NetSendto((fd), (buf), (size_t)(len), (flags), (addr), (uint32_t)(addrlen))
+#define recvfrom(fd, buf, len, flags, addr, addrlen) PS4_NetRecvfrom((fd), (buf), (size_t)(len), (flags), (addr), (uint32_t *)(addrlen))
+#define setsockopt(fd, lev, opt, val, len) PS4_NetSetsockopt((fd), (lev), (opt), (val), (uint32_t)(len))
+typedef int SOCKET;
+#define INVALID_SOCKET -1
+#define SOCKET_ERROR -1
+#define closesocket PS4_NetSocketClose
+#define ioctlsocket(fd, cmd, val) PS4_NetSetNonBlocking(fd)
+typedef int ioctlarg_t;
+#define socketError PS4_NetErrno()
+#else
 typedef int SOCKET;
 #define INVALID_SOCKET -1
 #define SOCKET_ERROR -1
@@ -97,6 +125,7 @@ typedef int SOCKET;
 #define ioctlsocket ioctl
 typedef int ioctlarg_t;
 #define socketError errno
+#endif
 
 #endif
 
@@ -271,10 +300,21 @@ static void NetadrToSockadr(netadr_t *a, struct sockaddr *s) {
 		((struct sockaddr_in *)s)->sin_family = AF_INET;
 		((struct sockaddr_in *)s)->sin_port = a->port;
 		((struct sockaddr_in *)s)->sin_addr.s_addr = INADDR_BROADCAST;
+#if defined(__PS4__) || defined(__ORBIS__)
+		((struct sockaddr_in *)s)->sin_len = sizeof(struct sockaddr_in);
+		{
+			uint32_t bcast = PS4_GetSubnetBroadcast();
+			if (bcast)
+				((struct sockaddr_in *)s)->sin_addr.s_addr = bcast;
+		}
+#endif
 	} else if (a->type == NA_IP) {
 		((struct sockaddr_in *)s)->sin_family = AF_INET;
 		((struct sockaddr_in *)s)->sin_addr.s_addr = *(int *)&a->ip;
 		((struct sockaddr_in *)s)->sin_port = a->port;
+#if defined(__PS4__) || defined(__ORBIS__)
+		((struct sockaddr_in *)s)->sin_len = sizeof(struct sockaddr_in);
+#endif
 	} else if (a->type == NA_IP6) {
 		((struct sockaddr_in6 *)s)->sin6_family = AF_INET6;
 		((struct sockaddr_in6 *)s)->sin6_addr = *((struct in6_addr *)&a->ip6);
@@ -316,6 +356,63 @@ static struct addrinfo *SearchAddrInfo(struct addrinfo *hints, sa_family_t famil
 Sys_ResolveSockaddr
 =============
 */
+#if defined(__PS4__) || defined(__ORBIS__)
+static qboolean Sys_ResolveSockaddr(const char *s, struct sockaddr *sadr, size_t sadr_len, sa_family_t family,
+								   int netFlags, int *error) {
+	(void)netFlags;
+	memset(sadr, 0, sadr_len);
+	if (error) *error = 0;
+	if (family == AF_UNSPEC || family == AF_INET) {
+		struct sockaddr_in *addr4 = (struct sockaddr_in *)sadr;
+		if (sadr_len >= sizeof(*addr4)) {
+			if (inet_pton(AF_INET, s, &addr4->sin_addr) == 1) {
+				addr4->sin_len = sizeof(*addr4);
+				addr4->sin_family = AF_INET;
+				return qtrue;
+			}
+			if (PS4_NetResolveName(s, &addr4->sin_addr.s_addr) == 0) {
+				addr4->sin_len = sizeof(*addr4);
+				addr4->sin_family = AF_INET;
+				return qtrue;
+			}
+		}
+	}
+	if (error) *error = EAI_NONAME;
+	return qfalse;
+}
+
+void Sys_PrintResolveError(const char *s, int error) {
+	(void)error;
+	Com_Printf("Sys_StringToSockaddr: Error resolving %s\n", s);
+}
+
+static qboolean Sys_StringToSockaddr(const char *s, struct sockaddr *sadr, size_t sadr_len, sa_family_t family) {
+	int error;
+	if (Sys_ResolveSockaddr(s, sadr, sadr_len, family, net_enabled->integer, &error))
+		return qtrue;
+	Sys_PrintResolveError(s, error);
+	return qfalse;
+}
+
+static void Sys_SockaddrToString(char *dest, int destlen, struct sockaddr *input) {
+	if (input->sa_family == AF_INET) {
+		struct sockaddr_in *in4 = (struct sockaddr_in *)input;
+		if (!inet_ntop(AF_INET, &in4->sin_addr, dest, destlen) && destlen > 0)
+			*dest = '\0';
+	} else if (destlen > 0) {
+		*dest = '\0';
+	}
+}
+
+qboolean Sys_ResolveAddress(const char *s, netadr_t *a, netadrtype_t family, int netFlags, int *error) {
+	struct sockaddr_storage sadr;
+	(void)family;
+	if (!Sys_ResolveSockaddr(s, (struct sockaddr *)&sadr, sizeof(sadr), AF_INET, netFlags, error))
+		return qfalse;
+	SockadrToNetadr((struct sockaddr *)&sadr, a);
+	return qtrue;
+}
+#else
 static qboolean Sys_ResolveSockaddr(const char *s, struct sockaddr *sadr, size_t sadr_len, sa_family_t family,
 								   int netFlags, int *error) {
 	struct addrinfo hints;
@@ -423,6 +520,7 @@ qboolean Sys_ResolveAddress(const char *s, netadr_t *a, netadrtype_t family, int
 	SockadrToNetadr((struct sockaddr *)&sadr, a);
 	return qtrue;
 }
+#endif
 
 /*
 ===================
@@ -557,11 +655,13 @@ static qboolean NET_GetPacket(netadr_t *net_from, msg_t *net_message, netsocks_t
 		ret =
 			recvfrom(ip_socket, (void *)net_message->data, net_message->maxsize, 0, (struct sockaddr *)&from, &fromlen);
 
-		if (ret == SOCKET_ERROR) {
+		if (ret < 0) {
+#if !defined(__PS4__) && !defined(__ORBIS__)
 			err = socketError;
 
 			if (err != EAGAIN && err != ECONNRESET)
 				Com_Printf("NET_GetPacket: %s\n", NET_ErrorString());
+#endif
 		} else {
 
 			memset(((struct sockaddr_in *)&from)->sin_zero, 0, 8);
@@ -682,11 +782,20 @@ void Sys_SendPacket(int length, const void *data, netadr_t to) {
 		memcpy(&socksBuf[10], data, length);
 		ret = sendto(ip_socket, socksBuf, length + 10, 0, &socksRelayAddr, sizeof(socksRelayAddr));
 	} else {
+#if defined(__PS4__) || defined(__ORBIS__)
+		if (to.type == NA_BROADCAST || to.type == NA_IP)
+			ret = sendto(ip_socket, data, length, 0, (struct sockaddr *)&addr, sizeof(struct sockaddr_in));
+#else
 		if (addr.ss_family == AF_INET)
 			ret = sendto(ip_socket, data, length, 0, (struct sockaddr *)&addr, sizeof(struct sockaddr_in));
 		else if (addr.ss_family == AF_INET6)
 			ret = sendto(ip6_socket, data, length, 0, (struct sockaddr *)&addr, sizeof(struct sockaddr_in6));
+#endif
 	}
+#if defined(__PS4__) || defined(__ORBIS__)
+	if (ret < 0)
+		return;
+#else
 	if (ret == SOCKET_ERROR) {
 		int err = socketError;
 
@@ -702,6 +811,7 @@ void Sys_SendPacket(int length, const void *data, netadr_t to) {
 
 		Com_Printf("Sys_SendPacket: %s\n", NET_ErrorString());
 	}
+#endif
 }
 
 //=============================================================================
@@ -859,6 +969,10 @@ static SOCKET NET_IPSocket(char *net_interface, int port, int *err) {
 	} else {
 		address.sin_port = htons((short)port);
 	}
+
+#if defined(__PS4__) || defined(__ORBIS__)
+	address.sin_len = sizeof(address);
+#endif
 
 	if (bind(newsocket, (void *)&address, sizeof(address)) == SOCKET_ERROR) {
 		Com_Printf("WARNING: NET_IPSocket: bind: %s\n", NET_ErrorString());
@@ -1246,7 +1360,7 @@ static void NET_AddLocalAddress(char *ifname, struct sockaddr *addr, struct sock
 	}
 }
 
-#if defined(__linux__) || defined(__APPLE__) || defined(__BSD__)
+#if (defined(__linux__) || defined(__APPLE__) || defined(__BSD__)) && !defined(__PS4__) && !defined(__ORBIS__)
 static void NET_GetLocalAddress(void) {
 	struct ifaddrs *ifap, *search;
 
@@ -1265,6 +1379,25 @@ static void NET_GetLocalAddress(void) {
 
 		Sys_ShowIP();
 	}
+}
+#elif defined(__PS4__) || defined(__ORBIS__)
+static void NET_GetLocalAddress(void) {
+	uint32_t ip = PS4_GetLocalIP();
+	uint32_t netmask = PS4_GetSubnetMask();
+	numIP = 0;
+	if (ip) {
+		struct sockaddr_in sa, nm;
+		memset(&sa, 0, sizeof(sa));
+		memset(&nm, 0, sizeof(nm));
+		sa.sin_len = sizeof(sa);
+		sa.sin_family = AF_INET;
+		sa.sin_addr.s_addr = htonl(ip);
+		nm.sin_len = sizeof(nm);
+		nm.sin_family = AF_INET;
+		nm.sin_addr.s_addr = htonl(netmask);
+		NET_AddLocalAddress("en0", (struct sockaddr *)&sa, (struct sockaddr *)&nm);
+	}
+	Sys_ShowIP();
 }
 #else
 static void NET_GetLocalAddress(void) {
@@ -1384,6 +1517,12 @@ static qboolean NET_GetCvars(void) {
 #ifdef DEDICATED
 	// I want server owners to explicitly turn on ipv6 support.
 	net_enabled = Cvar_Get("net_enabled", "1", CVAR_LATCH | CVAR_ARCHIVE);
+#elif defined(__PS4__) || defined(__ORBIS__)
+	net_enabled = Cvar_Get("net_enabled", "1", CVAR_LATCH | CVAR_ARCHIVE);
+	if (net_enabled->integer != NET_ENABLEV4) {
+		Cvar_SetValue("net_enabled", NET_ENABLEV4);
+		net_enabled->modified = qtrue;
+	}
 #else
 	/* End users have it enabled so they can connect to ipv6-only hosts, but ipv4 will be
 	 * used if available due to ping */
@@ -1601,7 +1740,13 @@ Sleeps msec or until something happens on the network
 ====================
 */
 void NET_Sleep(int msec) {
-#ifdef HAVE_POLL
+#if defined(__PS4__) || defined(__ORBIS__)
+	netsocks_t readsocks;
+	if (msec > 0) Sys_Sleep(msec);
+	memset(&readsocks, 0, sizeof(readsocks));
+	readsocks.ip = (ip_socket != INVALID_SOCKET) ? qtrue : qfalse;
+	NET_Event(&readsocks);
+#elif defined(HAVE_POLL)
 	struct pollfd fds[3];
 	int retval;
 

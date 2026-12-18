@@ -32,6 +32,7 @@ int gl_filter_max = GL_LINEAR;
 
 #define FILE_HASH_SIZE 1024
 static image_t *hashTable[FILE_HASH_SIZE];
+static cvar_t *r_fastTextureUpload;
 
 /*
 ** R_GammaCorrect
@@ -264,11 +265,13 @@ void R_ImageList_f(void) {
 			// 2 bytes per pixel
 			estSize *= 2;
 			break;
+#if !defined(__ORBIS__) && !defined(__PS4__)
 		case GL_DEPTH_COMPONENT24:
 			format = "Depth24";
 			// 3 bytes per pixel
 			estSize *= 3;
 			break;
+#endif
 		case GL_DEPTH_COMPONENT:
 		case GL_DEPTH_COMPONENT32:
 			format = "Depth32";
@@ -1584,6 +1587,7 @@ static qboolean RawImage_ScaleToPower2(byte **data, int *inout_width, int *inout
 		scaled_height >>= 1;
 	}
 
+
 	//
 	// clamp to minimum size
 	//
@@ -1836,8 +1840,10 @@ static GLenum PixelDataFormatFromInternalFormat(GLenum internalFormat) {
 	switch (internalFormat) {
 	case GL_DEPTH_COMPONENT:
 	case GL_DEPTH_COMPONENT16_ARB:
+#if !defined(__ORBIS__) && !defined(__PS4__)
 	case GL_DEPTH_COMPONENT24_ARB:
 	case GL_DEPTH_COMPONENT32_ARB:
+#endif
 		return GL_DEPTH_COMPONENT;
 	default:
 		return GL_RGBA;
@@ -1960,6 +1966,36 @@ static void Upload32(byte *data, int x, int y, int width, int height, GLenum pic
 	GL_CheckErrors();
 }
 
+#if defined(__ORBIS__) || defined(__PS4__)
+static GLenum R_SizedInternalFormat(GLenum internalFormat, GLenum dataType) {
+	switch (internalFormat) {
+		case GL_RGBA:
+			switch (dataType) {
+				case GL_UNSIGNED_BYTE: return GL_RGBA8_OES;
+				case GL_UNSIGNED_SHORT_4_4_4_4: return GL_RGBA4;
+				case GL_UNSIGNED_SHORT_5_5_5_1: return GL_RGB5_A1;
+				default: return 0;
+			}
+		case GL_RGB:
+			switch (dataType) {
+				case GL_UNSIGNED_BYTE: return GL_RGB8_OES;
+				case GL_UNSIGNED_SHORT_5_6_5: return GL_RGB565;
+				default: return 0;
+			}
+		case GL_LUMINANCE: return GL_LUMINANCE8_EXT;
+		case GL_LUMINANCE_ALPHA: return GL_LUMINANCE8_ALPHA8_EXT;
+		case GL_ALPHA: return GL_ALPHA8_EXT;
+		case GL_DEPTH_COMPONENT16: return GL_DEPTH_COMPONENT16;
+		default: return 0;
+	}
+}
+static int R_MipChainLevels(int width, int height) {
+	int levels = 1;
+	while (width > 1 || height > 1) { width = MAX(1, width >> 1); height = MAX(1, height >> 1); levels++; }
+	return levels;
+}
+#endif
+
 /*
 ================
 R_CreateImage2
@@ -2052,6 +2088,22 @@ static image_t *R_CreateImage2(const char *name, byte *pic, int width, int heigh
 			dataFormat = GL_RGBA;
 			dataType = GL_UNSIGNED_SHORT_4_4_4_4;
 			break;
+		case GL_RGBA16:
+			internalFormat = GL_RGBA;
+			dataFormat = GL_RGBA;
+			dataType = GL_UNSIGNED_BYTE;
+			break;
+		case GL_DEPTH_COMPONENT:
+		case GL_DEPTH_COMPONENT16:
+			internalFormat = GL_DEPTH_COMPONENT;
+			dataFormat = GL_DEPTH_COMPONENT;
+			dataType = GL_UNSIGNED_SHORT;
+			break;
+		case GL_R32F:
+			internalFormat = GL_LUMINANCE;
+			dataFormat = GL_LUMINANCE;
+			dataType = GL_UNSIGNED_BYTE;
+			break;
 		default:
 			ri.Error(ERR_DROP, "Missing OpenGL ES support for image '%s' with internal format 0x%X\n", name,
 					 internalFormat);
@@ -2079,6 +2131,15 @@ static image_t *R_CreateImage2(const char *name, byte *pic, int width, int heigh
 	image->uploadHeight = height;
 
 	// Allocate texture storage so we don't have to worry about it later.
+#if defined(__ORBIS__) || defined(__PS4__)
+	if (r_fastTextureUpload && r_fastTextureUpload->integer && glRefConfig.textureStorage && pic && !cubemap && numMips < 2 && !(flags & IMGFLAG_MUTABLE)) {
+		GLenum sizedFormat = R_SizedInternalFormat(internalFormat, dataType);
+		if (sizedFormat) {
+			GLDSA_TextureStorage2DEXT(image->texnum, textureTarget, mipmap ? R_MipChainLevels(width, height) : 1, sizedFormat, width, height);
+			goto storage_done;
+		}
+	}
+#endif
 	mipWidth = width;
 	mipHeight = height;
 	miplevel = 0;
@@ -2099,6 +2160,9 @@ static image_t *R_CreateImage2(const char *name, byte *pic, int width, int heigh
 		mipHeight = MAX(1, mipHeight >> 1);
 		miplevel++;
 	} while (!lastMip);
+#if defined(__ORBIS__) || defined(__PS4__)
+storage_done:
+#endif
 
 	// Upload data.
 	if (pic)
@@ -2122,8 +2186,10 @@ static image_t *R_CreateImage2(const char *name, byte *pic, int width, int heigh
 	switch (internalFormat) {
 	case GL_DEPTH_COMPONENT:
 	case GL_DEPTH_COMPONENT16_ARB:
+#if !defined(__ORBIS__) && !defined(__PS4__)
 	case GL_DEPTH_COMPONENT24_ARB:
 	case GL_DEPTH_COMPONENT32_ARB:
+#endif
 		// Fix for sampling depth buffer on old nVidia cards.
 		// from http://www.idevgames.com/forums/thread-4141-post-34844.html#pid34844
 		if (!QGL_VERSION_ATLEAST(3, 0)) {
@@ -2632,7 +2698,7 @@ static void R_CreateBuiltinImages(void) {
 	for (x = 0; x < ARRAY_LEN(tr.scratchImage); x++) {
 		// scratchimage is usually used for cinematic drawing
 		tr.scratchImage[x] = R_CreateImage("*scratch", (byte *)data, DEFAULT_SIZE, DEFAULT_SIZE, IMGTYPE_COLORALPHA,
-										   IMGFLAG_PICMIP | IMGFLAG_CLAMPTOEDGE, 0);
+										   IMGFLAG_PICMIP | IMGFLAG_CLAMPTOEDGE | IMGFLAG_MUTABLE, 0);
 	}
 
 	R_CreateDlightImage();
@@ -2810,6 +2876,7 @@ R_InitImages
 */
 void R_InitImages(void) {
 	Com_Memset(hashTable, 0, sizeof(hashTable));
+	r_fastTextureUpload = ri.Cvar_Get("r_fastTextureUpload", "1", CVAR_ARCHIVE | CVAR_LATCH);
 	// build brightness translation tables
 	R_SetColorMappings();
 

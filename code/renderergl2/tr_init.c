@@ -263,6 +263,9 @@ static void InitOpenGL(void) {
 		// OpenGL driver constants
 		qglGetIntegerv(GL_MAX_TEXTURE_SIZE, &temp);
 		glConfig.maxTextureSize = temp;
+#ifdef __PS4__
+	if (glConfig.maxTextureSize > 2048) glConfig.maxTextureSize = 2048;
+#endif
 
 		// stubbed or broken drivers may have reported 0...
 		if (glConfig.maxTextureSize <= 0) {
@@ -971,6 +974,7 @@ static void GfxInfo_f(void) {
 	ri.Printf(PRINT_ALL, "GL_VERSION: %s\n", glConfig.version_string);
 	ri.Printf(PRINT_ALL, "GL_EXTENSIONS: ");
 	// glConfig.extensions_string is a limited length so get the full list directly
+#if !defined(__ORBIS__) && !defined(__PS4__)
 	if (qglGetStringi) {
 		GLint numExtensions = 0;
 		int i;
@@ -979,7 +983,9 @@ static void GfxInfo_f(void) {
 		for (i = 0; i < numExtensions; i++) {
 			ri.Printf(PRINT_ALL, "%s ", qglGetStringi(GL_EXTENSIONS, i));
 		}
-	} else {
+	} else
+#endif
+	{
 		R_PrintLongString((const char *)qglGetString(GL_EXTENSIONS));
 	}
 	ri.Printf(PRINT_ALL, "\n");
@@ -1003,7 +1009,11 @@ static void GfxInfo_f(void) {
 	ri.Printf(PRINT_ALL, "texturemode: %s\n", r_textureMode->string);
 	ri.Printf(PRINT_ALL, "picmip: %d\n", r_picmip->integer);
 	ri.Printf(PRINT_ALL, "texture bits: %d\n", r_texturebits->integer);
+#if defined(__ORBIS__) || defined(__PS4__)
+	ri.Printf(PRINT_ALL, "compiled vertex arrays: %s\n", enablestrings[0]);
+#else
 	ri.Printf(PRINT_ALL, "compiled vertex arrays: %s\n", enablestrings[qglLockArraysEXT != 0]);
+#endif
 	ri.Printf(PRINT_ALL, "texenv add: %s\n", enablestrings[glConfig.textureEnvAddAvailable != 0]);
 	ri.Printf(PRINT_ALL, "compressed textures: %s\n", enablestrings[glConfig.textureCompression != TC_NONE]);
 	if (r_vertexLight->integer || glConfig.hardwareType == GLHW_PERMEDIA2) {
@@ -1103,7 +1113,15 @@ static void R_Register(void) {
 	r_ext_texture_filter_anisotropic = ri.Cvar_Get("r_ext_texture_filter_anisotropic", "0", CVAR_ARCHIVE | CVAR_LATCH);
 	r_ext_max_anisotropy = ri.Cvar_Get("r_ext_max_anisotropy", "2", CVAR_ARCHIVE | CVAR_LATCH);
 
+#if defined(__ORBIS__) || defined(__PS4__)
+#ifdef __PS4__
 	r_picmip = ri.Cvar_Get("r_picmip", "1", CVAR_ARCHIVE | CVAR_LATCH);
+#else
+	r_picmip = ri.Cvar_Get("r_picmip", "0", CVAR_ARCHIVE | CVAR_LATCH);
+#endif
+#else
+	r_picmip = ri.Cvar_Get("r_picmip", "1", CVAR_ARCHIVE | CVAR_LATCH);
+#endif
 	r_roundImagesDown = ri.Cvar_Get("r_roundImagesDown", "1", CVAR_ARCHIVE | CVAR_LATCH);
 	ri.Cvar_SetDescription(r_roundImagesDown, "When images are scaled, round images down instead of up.");
 	r_colorMipLevels = ri.Cvar_Get("r_colorMipLevels", "0", CVAR_LATCH);
@@ -1217,7 +1235,11 @@ static void R_Register(void) {
 	r_forceSunLightScale = ri.Cvar_Get("r_forceSunLightScale", "1.0", CVAR_CHEAT);
 	r_forceSunAmbientScale = ri.Cvar_Get("r_forceSunAmbientScale", "0.5", CVAR_CHEAT);
 	r_drawSunRays = ri.Cvar_Get("r_drawSunRays", "1", CVAR_ARCHIVE | CVAR_LATCH);
+	#if defined(__ORBIS__) || defined(__PS4__)
+	r_sunlightMode = ri.Cvar_Get("r_sunlightMode", "1", CVAR_ARCHIVE | CVAR_LATCH);
+#else
 	r_sunlightMode = ri.Cvar_Get("r_sunlightMode", "2", CVAR_ARCHIVE | CVAR_LATCH);
+#endif
 
 	r_sunShadows = ri.Cvar_Get("r_sunShadows", "1", CVAR_ARCHIVE | CVAR_LATCH);
 	r_shadowFilter = ri.Cvar_Get("r_shadowFilter", "1", CVAR_ARCHIVE | CVAR_LATCH);
@@ -1494,6 +1516,35 @@ void R_Init(void) {
 	R_NoiseInit();
 
 	R_Register();
+#ifdef __PS4__
+	ri.Cvar_Set("r_cubeMapping", "0");
+	ri.Cvar_Set("r_sunShadows", "0");
+	ri.Cvar_Set("r_postProcess", "0");
+	ri.Cvar_Set("r_drawSunRays", "0");
+	if (r_cubeMapping) { r_cubeMapping->integer = 0; r_cubeMapping->value = 0.0f; }
+	if (r_sunShadows) { r_sunShadows->integer = 0; r_sunShadows->value = 0.0f; }
+	if (r_postProcess) { r_postProcess->integer = 0; r_postProcess->value = 0.0f; }
+	if (r_drawSunRays) { r_drawSunRays->integer = 0; r_drawSunRays->value = 0.0f; }
+	if (r_sunlightMode) { r_sunlightMode->integer = 0; r_sunlightMode->value = 0.0f; }
+	if (r_ssao) { r_ssao->integer = 0; r_ssao->value = 0.0f; }
+	ri.Cvar_Set("r_depthPrepass", "0");
+	ri.Cvar_Set("r_hdr", "0");
+	if (r_depthPrepass) { r_depthPrepass->integer = 0; r_depthPrepass->value = 0.0f; }
+	if (r_hdr) { r_hdr->integer = 0; r_hdr->value = 0.0f; }
+	ri.Cvar_Set("r_picmip", "1");
+	ri.Cvar_Set("r_specularMapping", "0");
+	if (r_specularMapping) { r_specularMapping->integer = 0; r_specularMapping->value = 0.0f; }
+	ri.Cvar_Set("r_flares", "0");
+	ri.Cvar_Set("r_mapOverBrightBits", "2");
+	ri.Cvar_Set("r_normalMapping", "0");
+	ri.Cvar_Set("r_ext_texture_filter_anisotropic", "1");
+	ri.Cvar_Set("r_ext_max_anisotropy", "4");
+	if (r_ext_texture_filter_anisotropic) { r_ext_texture_filter_anisotropic->integer = 1; r_ext_texture_filter_anisotropic->value = 1.0f; }
+	if (r_ext_max_anisotropy) { r_ext_max_anisotropy->integer = 4; r_ext_max_anisotropy->value = 4.0f; }
+	if (r_normalMapping) { r_normalMapping->integer = 0; r_normalMapping->value = 0.0f; }
+	if (r_flares) { r_flares->integer = 0; r_flares->value = 0.0f; }
+	if (r_mapOverBrightBits) { r_mapOverBrightBits->integer = 2; r_mapOverBrightBits->value = 2.0f; }
+#endif
 
 	max_polys = r_maxpolys->integer;
 	if (max_polys < MAX_POLYS)

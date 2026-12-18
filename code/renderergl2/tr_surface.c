@@ -386,6 +386,9 @@ static void RB_SurfaceVertsAndIndexes(int numVerts, srfVert_t *verts, int numInd
 
 static qboolean RB_SurfaceVaoCached(int numVerts, srfVert_t *verts, int numIndexes, glIndex_t *indexes, int dlightBits,
 									int pshadowBits) {
+#ifdef __PS4__
+	return qfalse;
+#endif
 	qboolean recycleVertexBuffer = qfalse;
 	qboolean recycleIndexBuffer = qfalse;
 	qboolean endSurface = qfalse;

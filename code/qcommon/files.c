@@ -1674,6 +1674,41 @@ a null buffer will just return the file length without loading
 If searchPath is non-NULL search only in that specific search path
 ============
 */
+#if defined(__WIIU__) || defined(__PS4__)
+#define WIIU_NEG_SLOTS 2048
+static char s_wiiuNegPaths[WIIU_NEG_SLOTS][MAX_QPATH];
+static unsigned int WiiU_NegHash(const char *qpath) {
+	unsigned int h = 5381;
+	while (*qpath) {
+		unsigned char c = (unsigned char)*qpath++;
+		if (c >= 'A' && c <= 'Z') c += 32;
+		h = ((h << 5) + h) ^ c;
+	}
+	return h & (WIIU_NEG_SLOTS - 1);
+}
+static qboolean WiiU_NegCheck(const char *qpath) {
+	unsigned int i = WiiU_NegHash(qpath), step;
+	for (step = 0; step < 8; step++) {
+		unsigned int idx = (i + step) & (WIIU_NEG_SLOTS - 1);
+		if (!s_wiiuNegPaths[idx][0]) return qfalse;
+		if (!Q_stricmp(s_wiiuNegPaths[idx], qpath)) return qtrue;
+	}
+	return qfalse;
+}
+static void WiiU_NegAdd(const char *qpath) {
+	unsigned int i = WiiU_NegHash(qpath), step;
+	if (!qpath || !qpath[0] || strlen(qpath) >= MAX_QPATH) return;
+	for (step = 0; step < 8; step++) {
+		unsigned int idx = (i + step) & (WIIU_NEG_SLOTS - 1);
+		if (!s_wiiuNegPaths[idx][0] || !Q_stricmp(s_wiiuNegPaths[idx], qpath)) {
+			Q_strncpyz(s_wiiuNegPaths[idx], qpath, MAX_QPATH);
+			return;
+		}
+	}
+	Q_strncpyz(s_wiiuNegPaths[i], qpath, MAX_QPATH);
+}
+#endif
+
 long FS_ReadFileDir(const char *qpath, void *searchPath, qboolean unpure, void **buffer) {
 	fileHandle_t h;
 	searchpath_t *search;
@@ -1740,8 +1775,17 @@ long FS_ReadFileDir(const char *qpath, void *searchPath, qboolean unpure, void *
 	search = searchPath;
 
 	if (search == NULL) {
+#if defined(__WIIU__) || defined(__PS4__)
+		if (!isConfig && WiiU_NegCheck(qpath)) {
+			if (buffer) *buffer = NULL;
+			return -1;
+		}
+#endif
 		// look for it in the filesystem or pack files
 		len = FS_FOpenFileRead(qpath, &h, qfalse);
+#if defined(__WIIU__) || defined(__PS4__)
+		if (h == 0 && !isConfig) WiiU_NegAdd(qpath);
+#endif
 	} else {
 		// look for it in a specific search path only
 		len = FS_FOpenFileReadDir(qpath, search, &h, qfalse, unpure);

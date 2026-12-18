@@ -76,6 +76,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define QDECL
 #define QCALL
 
+#ifdef __WIIU__
+#define OS_STRING "wiiu"
+#define ID_INLINE __inline__
+#define PATH_SEP '/'
+#define ARCH_STRING "ppc"
+#define Q3_BIG_ENDIAN
+#define DLL_EXT ".rpl"
+#endif
+
 //================================================================= WIN64/32 ===
 
 #if defined(_WIN64) || defined(__WIN64__)
@@ -172,12 +181,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 //================================================================= LINUX ===
 
-#if defined(__linux__) || defined(__FreeBSD_kernel__) || defined(__GNU__)
+#if defined(__linux__) || defined(__FreeBSD_kernel__) || defined(__GNU__) || defined(__PS4__) || defined(__ORBIS__)
 
 #include <endian.h>
 
 #if defined(__linux__)
 #define OS_STRING "linux"
+#elif defined(__PS4__) || defined(__ORBIS__)
+#define OS_STRING "ps4"
 #elif defined(__FreeBSD_kernel__)
 #define OS_STRING "kFreeBSD"
 #else
@@ -223,7 +234,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 //=================================================================== BSD ===
 
-#if defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+#if (defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)) && !defined(__PS4__) && !defined(__ORBIS__)
 
 #include <sys/types.h>
 #include <machine/endian.h>

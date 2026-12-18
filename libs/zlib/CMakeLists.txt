@@ -6,7 +6,9 @@ set(SRCS
 	inffast.c
 	inflate.c
 	inftrees.c
+        uncompr.c
 	trees.c
+        uncompr.c
 	zutil.c
 )
 add_library(zlib STATIC ${SRCS})

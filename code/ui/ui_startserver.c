@@ -893,6 +893,7 @@ void UI_StartServer_Cache(void) {
 	for (i = 0; i < 10; i++)
 		s_startserver.mapNumbers[i] = trap_R_RegisterShaderNoMip(va("menu/numbers/%i", i));
 
+#ifndef __PS4__
 	numArenas = UI_GetNumArenas();
 	for (i = 0; i < numArenas; i++) {
 		const char *map = Info_ValueForKey(UI_GetArenaInfoByNumber(i), "map");
@@ -905,6 +906,7 @@ void UI_StartServer_Cache(void) {
 		Com_sprintf(picname, sizeof(picname), "levelshots/%sB", map);
 		trap_R_RegisterShaderNoMip(picname);
 	}
+#endif
 }
 
 /*

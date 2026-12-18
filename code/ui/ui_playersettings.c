@@ -608,6 +608,12 @@ static void UI_PlayerSettings_Draw(void) {
 	x = 92;
 	y = YLOGOPOS;
 	UI_SetColor(g_color_table[i]);
+	#ifdef __PS4__
+	if (!uis.spraylogoShaders[s_playersettings.slogo_num]) {
+		const char *lpath = uis.isXmas ? XMAS_SPRAYLOGO_PATH : SPRAYLOGO_PATH;
+		uis.spraylogoShaders[s_playersettings.slogo_num] = trap_R_RegisterShaderNoMip(va("%s/%s", lpath, uis.spraylogoNames[s_playersettings.slogo_num]));
+	}
+#endif
 	UI_DrawHandlePic(x, y, 64, 64, uis.spraylogoShaders[s_playersettings.slogo_num]);
 	Q_strncpyz(logoName, SkipLogoNumber(uis.spraylogoNames[s_playersettings.slogo_num]), sizeof(logoName));
 	logoName[0] = toupper(logoName[0]);

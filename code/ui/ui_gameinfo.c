@@ -388,7 +388,12 @@ static void UI_LoadLogoForMenu(const char *spraylogoName) {
 
 	Q_strncpyz(uis.spraylogoNames[uis.spraylogosLoaded], spraylogoName,
 			   sizeof(uis.spraylogoNames[uis.spraylogosLoaded]));
+	#ifdef __PS4__
+	(void)path;
+	uis.spraylogoShaders[uis.spraylogosLoaded] = 0;
+#else
 	uis.spraylogoShaders[uis.spraylogosLoaded] = trap_R_RegisterShaderNoMip(va("%s/%s", path, spraylogoName));
+#endif
 	uis.spraylogosLoaded++;
 }
 

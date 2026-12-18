@@ -23,6 +23,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "tr_local.h"
 
 #include "tr_dsa.h"
+#if defined(__ORBIS__) || defined(__PS4__)
+#include "../ps4/ps4_shaderbin.h"
+#endif
 
 extern const char *fallbackShader_bokeh_vp;
 extern const char *fallbackShader_bokeh_fp;
@@ -225,35 +228,45 @@ static void GLSL_PrintLog(GLuint programOrShader, glslPrintLog_t type, qboolean 
 	}
 }
 
-static void GLSL_GetShaderHeader(GLenum shaderType, const GLchar *extra, char *dest, int size) {
+static void GLSL_GetShaderHeader( GLenum shaderType, const GLchar *extra, char *dest, int size )
+{
 	float fbufWidthScale, fbufHeightScale;
 
 	dest[0] = '\0';
 
 	// HACK: abuse the GLSL preprocessor to turn GLSL 1.20 shaders into 1.30 ones
-	if (glRefConfig.glslMajorVersion > 1 || (glRefConfig.glslMajorVersion == 1 && glRefConfig.glslMinorVersion >= 30)) {
+	// On GLES2 (qglesMajorVersion >= 2) Piglet reports GLSL ES 2.0 (major=2, minor=0)
+	// which would trip this condition, but we target GLSL ES 1.00 (#version 100) which
+	// uses attribute/varying/gl_FragColor — NOT the in/out/out_Color keywords added below.
+	// Force GLES2 into the else branch which generates correct GLSL ES 1.00 syntax.
+	if(!qglesMajorVersion && (glRefConfig.glslMajorVersion > 1 || (glRefConfig.glslMajorVersion == 1 && glRefConfig.glslMinorVersion >= 30)))
+	{
 		if (qglesMajorVersion >= 3 && glRefConfig.glslMajorVersion >= 3)
 			Q_strcat(dest, size, "#version 300 es\n");
-		else if (glRefConfig.glslMajorVersion > 1 ||
-				 (glRefConfig.glslMajorVersion == 1 && glRefConfig.glslMinorVersion >= 50))
-			Q_strcat(dest, size, "#version 150\n");
+		else if (glRefConfig.glslMajorVersion > 1 || (glRefConfig.glslMajorVersion == 1 && glRefConfig.glslMinorVersion >= 50))
+			Q_strcat(dest, size, "#version 100\n"); // FORCED for PS4/GLES2
 		else
-			Q_strcat(dest, size, "#version 130\n");
+			Q_strcat(dest, size, "#version 100\n"); // FORCED for PS4/GLES2
 
 		// `extra' may contain #extension which must be directly after #version
-		if (extra) {
+		if (extra)
+		{
 			Q_strcat(dest, size, extra);
 		}
 
-		if (qglesMajorVersion >= 2) {
+		if (qglesMajorVersion >= 2)
+		{
 			Q_strcat(dest, size, "precision mediump float;\n");
 			Q_strcat(dest, size, "precision mediump sampler2DShadow;\n");
 		}
 
-		if (shaderType == GL_VERTEX_SHADER) {
+		if(shaderType == GL_VERTEX_SHADER)
+		{
 			Q_strcat(dest, size, "#define attribute in\n");
 			Q_strcat(dest, size, "#define varying out\n");
-		} else {
+		}
+		else
+		{
 			Q_strcat(dest, size, "#define varying in\n");
 
 			Q_strcat(dest, size, "out vec4 out_Color;\n");
@@ -262,24 +275,40 @@ static void GLSL_GetShaderHeader(GLenum shaderType, const GLchar *extra, char *d
 			Q_strcat(dest, size, "#define textureCubeLod textureLod\n");
 			Q_strcat(dest, size, "#define shadow2D texture\n");
 		}
-	} else {
-		if (qglesMajorVersion >= 2) {
+	}
+	else
+	{
+		if (qglesMajorVersion >= 2)
+		{
 			Q_strcat(dest, size, "#version 100\n");
 
-			if (extra) {
+			if (extra)
+			{
 				Q_strcat(dest, size, extra);
 			}
 
 			Q_strcat(dest, size, "precision mediump float;\n");
 
-			if (glRefConfig.shadowSamplers) {
+			if (glRefConfig.shadowSamplers)
+			{
 				Q_strcat(dest, size, "precision mediump sampler2DShadow;\n");
 				Q_strcat(dest, size, "#define shadow2D(a,b) shadow2DEXT(a,b)\n");
 			}
-		} else {
+
+			// GLSL ES 1.00 has no textureCubeLod; fall back to
+			// textureCube (mip level 0). Cubemap roughness blurring
+			// is lost but the shader compiles.
+			if (shaderType == GL_FRAGMENT_SHADER)
+			{
+				Q_strcat(dest, size, "#define textureCubeLod(a,b,c) textureCube(a,b)\n");
+			}
+		}
+		else
+		{
 			Q_strcat(dest, size, "#version 120\n");
 
-			if (extra) {
+			if (extra)
+			{
 				Q_strcat(dest, size, extra);
 			}
 
@@ -288,56 +317,67 @@ static void GLSL_GetShaderHeader(GLenum shaderType, const GLchar *extra, char *d
 	}
 
 	// HACK: add some macros to avoid extra uniforms and save speed and code maintenance
-	// Q_strcat(dest, size,
+	//Q_strcat(dest, size,
 	//		 va("#ifndef r_SpecularExponent\n#define r_SpecularExponent %f\n#endif\n", r_specularExponent->value));
-	// Q_strcat(dest, size,
+	//Q_strcat(dest, size,
 	//		 va("#ifndef r_SpecularScale\n#define r_SpecularScale %f\n#endif\n", r_specularScale->value));
-	// Q_strcat(dest, size,
+	//Q_strcat(dest, size,
 	//       va("#ifndef r_NormalScale\n#define r_NormalScale %f\n#endif\n", r_normalScale->value));
+
 
 	Q_strcat(dest, size, "#ifndef M_PI\n#define M_PI 3.14159265358979323846\n#endif\n");
 
-	// Q_strcat(dest, size, va("#ifndef MAX_SHADOWMAPS\n#define MAX_SHADOWMAPS %i\n#endif\n", MAX_SHADOWMAPS));
+	//Q_strcat(dest, size, va("#ifndef MAX_SHADOWMAPS\n#define MAX_SHADOWMAPS %i\n#endif\n", MAX_SHADOWMAPS));
 
 	Q_strcat(dest, size,
-			 va("#ifndef deformGen_t\n"
-				"#define deformGen_t\n"
-				"#define DGEN_WAVE_SIN %i\n"
-				"#define DGEN_WAVE_SQUARE %i\n"
-				"#define DGEN_WAVE_TRIANGLE %i\n"
-				"#define DGEN_WAVE_SAWTOOTH %i\n"
-				"#define DGEN_WAVE_INVERSE_SAWTOOTH %i\n"
-				"#define DGEN_BULGE %i\n"
-				"#define DGEN_MOVE %i\n"
-				"#endif\n",
-				DGEN_WAVE_SIN, DGEN_WAVE_SQUARE, DGEN_WAVE_TRIANGLE, DGEN_WAVE_SAWTOOTH, DGEN_WAVE_INVERSE_SAWTOOTH,
-				DGEN_BULGE, DGEN_MOVE));
+					 va("#ifndef deformGen_t\n"
+						"#define deformGen_t\n"
+						"#define DGEN_WAVE_SIN %i\n"
+						"#define DGEN_WAVE_SQUARE %i\n"
+						"#define DGEN_WAVE_TRIANGLE %i\n"
+						"#define DGEN_WAVE_SAWTOOTH %i\n"
+						"#define DGEN_WAVE_INVERSE_SAWTOOTH %i\n"
+						"#define DGEN_BULGE %i\n"
+						"#define DGEN_MOVE %i\n"
+						"#endif\n",
+						DGEN_WAVE_SIN,
+						DGEN_WAVE_SQUARE,
+						DGEN_WAVE_TRIANGLE,
+						DGEN_WAVE_SAWTOOTH,
+						DGEN_WAVE_INVERSE_SAWTOOTH,
+						DGEN_BULGE,
+						DGEN_MOVE));
 
 	Q_strcat(dest, size,
-			 va("#ifndef tcGen_t\n"
-				"#define tcGen_t\n"
-				"#define TCGEN_LIGHTMAP %i\n"
-				"#define TCGEN_TEXTURE %i\n"
-				"#define TCGEN_ENVIRONMENT_MAPPED %i\n"
-				"#define TCGEN_FOG %i\n"
-				"#define TCGEN_VECTOR %i\n"
-				"#endif\n",
-				TCGEN_LIGHTMAP, TCGEN_TEXTURE, TCGEN_ENVIRONMENT_MAPPED, TCGEN_FOG, TCGEN_VECTOR));
+					 va("#ifndef tcGen_t\n"
+						"#define tcGen_t\n"
+						"#define TCGEN_LIGHTMAP %i\n"
+						"#define TCGEN_TEXTURE %i\n"
+						"#define TCGEN_ENVIRONMENT_MAPPED %i\n"
+						"#define TCGEN_FOG %i\n"
+						"#define TCGEN_VECTOR %i\n"
+						"#endif\n",
+						TCGEN_LIGHTMAP,
+						TCGEN_TEXTURE,
+						TCGEN_ENVIRONMENT_MAPPED,
+						TCGEN_FOG,
+						TCGEN_VECTOR));
 
 	Q_strcat(dest, size,
-			 va("#ifndef colorGen_t\n"
-				"#define colorGen_t\n"
-				"#define CGEN_LIGHTING_DIFFUSE %i\n"
-				"#endif\n",
-				CGEN_LIGHTING_DIFFUSE));
+					 va("#ifndef colorGen_t\n"
+						"#define colorGen_t\n"
+						"#define CGEN_LIGHTING_DIFFUSE %i\n"
+						"#endif\n",
+						CGEN_LIGHTING_DIFFUSE));
 
 	Q_strcat(dest, size,
-			 va("#ifndef alphaGen_t\n"
-				"#define alphaGen_t\n"
-				"#define AGEN_LIGHTING_SPECULAR %i\n"
-				"#define AGEN_PORTAL %i\n"
-				"#endif\n",
-				AGEN_LIGHTING_SPECULAR, AGEN_PORTAL));
+							 va("#ifndef alphaGen_t\n"
+								"#define alphaGen_t\n"
+								"#define AGEN_LIGHTING_SPECULAR %i\n"
+								"#define AGEN_PORTAL %i\n"
+								"#endif\n",
+								AGEN_LIGHTING_SPECULAR,
+								AGEN_PORTAL));
 
 	fbufWidthScale = 1.0f / ((float)glConfig.vidWidth);
 	fbufHeightScale = 1.0f / ((float)glConfig.vidHeight);
@@ -347,11 +387,13 @@ static void GLSL_GetShaderHeader(GLenum shaderType, const GLchar *extra, char *d
 	if (r_pbr->integer)
 		Q_strcat(dest, size, "#define USE_PBR\n");
 
-	if (r_cubeMapping->integer) {
+	if (r_cubeMapping->integer)
+	{
 		int cubeMipSize = r_cubemapSize->integer;
 		int numRoughnessMips = 0;
 
-		while (cubeMipSize) {
+		while (cubeMipSize)
+		{
 			cubeMipSize >>= 1;
 			numRoughnessMips++;
 		}
@@ -361,22 +403,32 @@ static void GLSL_GetShaderHeader(GLenum shaderType, const GLchar *extra, char *d
 
 	// OK we added a lot of stuff but if we do something bad in the GLSL shaders then we want the proper line
 	// so we have to reset the line counting
-	Q_strcat(dest, size, "#line 0\n");
+	Q_strcat(dest, size, "#line 1\n");
 }
 
-static int GLSL_CompileGPUShader(GLuint program, GLuint *prevShader, const GLchar *buffer, int size,
+static int ps4_cur_variant = 0;
+static int GLSL_CompileGPUShader(const char *dbgName, GLuint program, GLuint *prevShader, const GLchar *buffer, int size,
 								 GLenum shaderType) {
 	GLint compiled;
 	GLuint shader;
 
 	shader = qglCreateShader(shaderType);
 
+#if defined(__ORBIS__) || defined(__PS4__)
+	qboolean loadedFromBinary = PS4_LoadShaderBinaryNamed(shader, dbgName, ps4_cur_variant, shaderType);
+	if (!loadedFromBinary && !PS4_ShaccAvailable()) {
+		ri.Error(ERR_FATAL, "PS4: failed loading shader binary for %s (var %d, %s)", dbgName, ps4_cur_variant, shaderType == GL_VERTEX_SHADER ? "vp" : "fp");
+		return 0;
+	}
+	if (!loadedFromBinary) {
+		qglShaderSource(shader, 1, (const GLchar **)&buffer, &size);
+		qglCompileShader(shader);
+	}
+#else
 	qglShaderSource(shader, 1, (const GLchar **)&buffer, &size);
-
-	// compile shader
 	qglCompileShader(shader);
+#endif
 
-	// check if shader compiled
 	qglGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
 	if (!compiled) {
 		GLSL_PrintLog(shader, GLSL_PRINTLOG_SHADER_SOURCE, qfalse);
@@ -489,14 +541,14 @@ static int GLSL_InitGPUShader2(shaderProgram_t *program, const char *name, int a
 	program->program = qglCreateProgram();
 	program->attribs = attribs;
 
-	if (!(GLSL_CompileGPUShader(program->program, &program->vertexShader, vpCode, strlen(vpCode), GL_VERTEX_SHADER))) {
+	if (!(GLSL_CompileGPUShader(name, program->program, &program->vertexShader, vpCode, strlen(vpCode), GL_VERTEX_SHADER))) {
 		ri.Printf(PRINT_ALL, "GLSL_InitGPUShader2: Unable to load \"%s\" as GL_VERTEX_SHADER\n", name);
 		qglDeleteProgram(program->program);
 		return 0;
 	}
 
 	if (fpCode) {
-		if (!(GLSL_CompileGPUShader(program->program, &program->fragmentShader, fpCode, strlen(fpCode),
+		if (!(GLSL_CompileGPUShader(name, program->program, &program->fragmentShader, fpCode, strlen(fpCode),
 									GL_FRAGMENT_SHADER))) {
 			ri.Printf(PRINT_ALL, "GLSL_InitGPUShader2: Unable to load \"%s\" as GL_FRAGMENT_SHADER\n", name);
 			qglDeleteProgram(program->program);
@@ -870,6 +922,10 @@ void GLSL_InitGPUShaders(void) {
 	startTime = ri.Milliseconds();
 
 	// OpenGL ES may not have enough attributes to fit ones used for vertex animation
+#if defined(__ORBIS__) || defined(__PS4__)
+	glRefConfig.glslMaxAnimatedBones = 0;
+	glRefConfig.gpuVertexAnimation = qfalse;
+#else
 	if (glRefConfig.maxVertexAttribs > ATTR_INDEX_NORMAL2) {
 		ri.Printf(PRINT_ALL, "Using GPU vertex animation\n");
 		glRefConfig.gpuVertexAnimation = qtrue;
@@ -877,6 +933,7 @@ void GLSL_InitGPUShaders(void) {
 		ri.Printf(PRINT_ALL, "Using CPU vertex animation\n");
 		glRefConfig.gpuVertexAnimation = qfalse;
 	}
+#endif
 
 	for (i = 0; i < GENERICDEF_COUNT; i++) {
 		if ((i & GENERICDEF_USE_VERTEX_ANIMATION) && (i & GENERICDEF_USE_BONE_ANIMATION))
@@ -914,8 +971,9 @@ void GLSL_InitGPUShaders(void) {
 		if (i & GENERICDEF_USE_RGBAGEN)
 			Q_strcat(extradefines, 1024, "#define USE_RGBAGEN\n");
 
-		if (!GLSL_InitGPUShader(&tr.genericShader[i], "generic", attribs, qtrue, extradefines, qtrue,
+		ps4_cur_variant = i; if (!GLSL_InitGPUShader(&tr.genericShader[i], "generic", attribs, qtrue, extradefines, qtrue,
 								fallbackShader_generic_vp, fallbackShader_generic_fp)) {
+			if (i > 0) { tr.genericShader[i] = tr.genericShader[0]; continue; }
 			ri.Error(ERR_FATAL, "Could not load generic shader!");
 		}
 
@@ -931,7 +989,7 @@ void GLSL_InitGPUShaders(void) {
 
 	attribs = ATTR_POSITION | ATTR_TEXCOORD;
 
-	if (!GLSL_InitGPUShader(&tr.textureColorShader, "texturecolor", attribs, qtrue, extradefines, qtrue,
+	ps4_cur_variant = 0; if (!GLSL_InitGPUShader(&tr.textureColorShader, "texturecolor", attribs, qtrue, extradefines, qtrue,
 							fallbackShader_texturecolor_vp, fallbackShader_texturecolor_fp)) {
 		ri.Error(ERR_FATAL, "Could not load texturecolor shader!");
 	}
@@ -969,8 +1027,9 @@ void GLSL_InitGPUShaders(void) {
 			attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
 		}
 
-		if (!GLSL_InitGPUShader(&tr.fogShader[i], "fogpass", attribs, qtrue, extradefines, qtrue,
+		ps4_cur_variant = i; if (!GLSL_InitGPUShader(&tr.fogShader[i], "fogpass", attribs, qtrue, extradefines, qtrue,
 								fallbackShader_fogpass_vp, fallbackShader_fogpass_fp)) {
+			if (i > 0) { tr.fogShader[i] = tr.fogShader[0]; continue; }
 			ri.Error(ERR_FATAL, "Could not load fogpass shader!");
 		}
 
@@ -988,7 +1047,7 @@ void GLSL_InitGPUShaders(void) {
 			Q_strcat(extradefines, 1024, "#define USE_DEFORM_VERTEXES\n");
 		}
 
-		if (!GLSL_InitGPUShader(&tr.dlightShader[i], "dlight", attribs, qtrue, extradefines, qtrue,
+		ps4_cur_variant = i; if (!GLSL_InitGPUShader(&tr.dlightShader[i], "dlight", attribs, qtrue, extradefines, qtrue,
 								fallbackShader_dlight_vp, fallbackShader_dlight_fp)) {
 			ri.Error(ERR_FATAL, "Could not load dlight shader!");
 		}
@@ -1131,8 +1190,9 @@ void GLSL_InitGPUShaders(void) {
 			attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
 		}
 
-		if (!GLSL_InitGPUShader(&tr.lightallShader[i], "lightall", attribs, qtrue, extradefines, qtrue,
+		ps4_cur_variant = i; if (!GLSL_InitGPUShader(&tr.lightallShader[i], "lightall", attribs, qtrue, extradefines, qtrue,
 								fallbackShader_lightall_vp, fallbackShader_lightall_fp)) {
+			if (i > 0) { tr.lightallShader[i] = tr.lightallShader[0]; continue; }
 			ri.Error(ERR_FATAL, "Could not load lightall shader!");
 		}
 
@@ -1176,8 +1236,9 @@ void GLSL_InitGPUShaders(void) {
 			attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
 		}
 
-		if (!GLSL_InitGPUShader(&tr.shadowmapShader[i], "shadowfill", attribs, qtrue, extradefines, qtrue,
+		ps4_cur_variant = i; if (!GLSL_InitGPUShader(&tr.shadowmapShader[i], "shadowfill", attribs, qtrue, extradefines, qtrue,
 								fallbackShader_shadowfill_vp, fallbackShader_shadowfill_fp)) {
+			if (i > 0) { tr.shadowmapShader[i] = tr.shadowmapShader[0]; continue; }
 			ri.Error(ERR_FATAL, "Could not load shadowfill shader!");
 		}
 
@@ -1192,7 +1253,7 @@ void GLSL_InitGPUShaders(void) {
 
 	Q_strcat(extradefines, 1024, "#define USE_PCF\n#define USE_DISCARD\n");
 
-	if (!GLSL_InitGPUShader(&tr.pshadowShader, "pshadow", attribs, qtrue, extradefines, qtrue,
+	ps4_cur_variant = 0; if (!GLSL_InitGPUShader(&tr.pshadowShader, "pshadow", attribs, qtrue, extradefines, qtrue,
 							fallbackShader_pshadow_vp, fallbackShader_pshadow_fp)) {
 		ri.Error(ERR_FATAL, "Could not load pshadow shader!");
 	}
@@ -1208,7 +1269,7 @@ void GLSL_InitGPUShaders(void) {
 	attribs = ATTR_POSITION | ATTR_TEXCOORD;
 	extradefines[0] = '\0';
 
-	if (!GLSL_InitGPUShader(&tr.down4xShader, "down4x", attribs, qtrue, extradefines, qtrue, fallbackShader_down4x_vp,
+	ps4_cur_variant = 0; if (!GLSL_InitGPUShader(&tr.down4xShader, "down4x", attribs, qtrue, extradefines, qtrue, fallbackShader_down4x_vp,
 							fallbackShader_down4x_fp)) {
 		ri.Error(ERR_FATAL, "Could not load down4x shader!");
 	}
@@ -1224,7 +1285,7 @@ void GLSL_InitGPUShaders(void) {
 	attribs = ATTR_POSITION | ATTR_TEXCOORD;
 	extradefines[0] = '\0';
 
-	if (!GLSL_InitGPUShader(&tr.bokehShader, "bokeh", attribs, qtrue, extradefines, qtrue, fallbackShader_bokeh_vp,
+	ps4_cur_variant = 0; if (!GLSL_InitGPUShader(&tr.bokehShader, "bokeh", attribs, qtrue, extradefines, qtrue, fallbackShader_bokeh_vp,
 							fallbackShader_bokeh_fp)) {
 		ri.Error(ERR_FATAL, "Could not load bokeh shader!");
 	}
@@ -1240,7 +1301,7 @@ void GLSL_InitGPUShaders(void) {
 	attribs = ATTR_POSITION | ATTR_TEXCOORD;
 	extradefines[0] = '\0';
 
-	if (!GLSL_InitGPUShader(&tr.tonemapShader, "tonemap", attribs, qtrue, extradefines, qtrue,
+	ps4_cur_variant = 0; if (!GLSL_InitGPUShader(&tr.tonemapShader, "tonemap", attribs, qtrue, extradefines, qtrue,
 							fallbackShader_tonemap_vp, fallbackShader_tonemap_fp)) {
 		ri.Error(ERR_FATAL, "Could not load tonemap shader!");
 	}
@@ -1261,7 +1322,7 @@ void GLSL_InitGPUShaders(void) {
 		if (!i)
 			Q_strcat(extradefines, 1024, "#define FIRST_PASS\n");
 
-		if (!GLSL_InitGPUShader(&tr.calclevels4xShader[i], "calclevels4x", attribs, qtrue, extradefines, qtrue,
+		ps4_cur_variant = i; if (!GLSL_InitGPUShader(&tr.calclevels4xShader[i], "calclevels4x", attribs, qtrue, extradefines, qtrue,
 								fallbackShader_calclevels4x_vp, fallbackShader_calclevels4x_fp)) {
 			ri.Error(ERR_FATAL, "Could not load calclevels4x shader!");
 		}
@@ -1275,6 +1336,10 @@ void GLSL_InitGPUShaders(void) {
 		numEtcShaders++;
 	}
 
+#if defined(__ORBIS__) || defined(__PS4__)
+	if (PS4_ShaccAvailable())
+#endif
+	{
 	// GLSL 1.10+ or GL_EXT_shadow_samplers extension are required for sampler2DShadow type
 	if (glRefConfig.glslMajorVersion > 1 || (glRefConfig.glslMajorVersion == 1 && glRefConfig.glslMinorVersion >= 10) ||
 		glRefConfig.shadowSamplers) {
@@ -1315,6 +1380,9 @@ void GLSL_InitGPUShaders(void) {
 		numEtcShaders++;
 	}
 
+
+	attribs = ATTR_POSITION | ATTR_TEXCOORD;
+	extradefines[0] = '\0';
 	if (!GLSL_InitGPUShader(&tr.greyscaleShader, "greyscale", attribs, qtrue, extradefines, qtrue,
 							fallbackShader_greyscale_vp, fallbackShader_greyscale_fp)) {
 		ri.Error(ERR_FATAL, "Unable to load greyscale shader");
@@ -1398,6 +1466,8 @@ void GLSL_InitGPUShaders(void) {
 
 	numEtcShaders++;
 #endif
+
+	}
 
 	endTime = ri.Milliseconds();
 
@@ -1500,7 +1570,7 @@ shaderProgram_t *GLSL_GetGenericShaderProgram(int stage) {
 		shaderAttribs |= GENERICDEF_USE_BONE_ANIMATION;
 	}
 
-	if (pStage->bundle[0].numTexMods) {
+	if (pStage->bundle[0].numTexMods || (pStage->stateBits & GLS_ATEST_BITS)) {
 		shaderAttribs |= GENERICDEF_USE_TCGEN_AND_TCMOD;
 	}
 
