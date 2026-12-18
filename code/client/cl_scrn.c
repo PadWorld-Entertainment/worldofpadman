@@ -492,7 +492,7 @@ static void SCR_DrawScreenField(stereoFrame_t stereoFrame) {
 		const char *toast = CL_AssistGetToast(&toastAlpha);
 		Con_OSK_Draw();
 		WiiU_GamepadMap_Frame();
-		if (toast) { vec4_t tc = {1.0f, 0.92f, 0.25f, toastAlpha}; int tw = (int)strlen(toast) * 16; SCR_DrawStringExt((640 - tw) / 2, 120, 16.0f, toast, tc, qtrue, qtrue); }
+		if (toast) { vec4_t tc = {1.0f, 0.92f, 0.25f, toastAlpha}; int tw = Q_PrintStrlen(toast) * 16; SCR_DrawStringExt((640 - tw) / 2, 120, 16.0f, toast, tc, qfalse, qfalse); }
 	}
 #endif
 }
