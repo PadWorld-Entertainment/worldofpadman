@@ -813,7 +813,7 @@ void G_LoadBots(void) {
 	int i;
 	int dirlen;
 
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	trap_Cvar_Register(&bot_minplayers, "bot_minplayers", "5", CVAR_SERVERINFO);
 #else
 	trap_Cvar_Register(&bot_minplayers, "bot_minplayers", "0", CVAR_SERVERINFO);

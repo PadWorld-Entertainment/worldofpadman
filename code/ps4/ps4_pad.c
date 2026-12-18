@@ -81,7 +81,7 @@ bool pad_open(void) {
 		char uname[32] = {0};
 		if (p_sceUserServiceGetUserName(userId, uname, sizeof(uname)) == 0 && uname[0]) {
 			const char *cur = Cvar_VariableString("name");
-			if (!cur || !cur[0] || !Q_stricmp(cur, "Padman") || !Q_stricmp(cur, "UnnamedPlayer")) {
+			if (!cur || !cur[0] || !Q_stricmp(cur, "Padman") || !Q_stricmp(cur, "UnnamedPlayer") || !Q_stricmp(cur, "PadPlayer") || !Q_stricmp(cur, "PS4-Player")) {
 				Cvar_Set("name", uname);
 			}
 		}

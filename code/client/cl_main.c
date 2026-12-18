@@ -3469,7 +3469,7 @@ void CL_Init(void) {
 
 	cl_showMouseRate = Cvar_Get("cl_showmouserate", "0", 0);
 
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	cl_allowDownload = Cvar_Get("cl_allowDownload", "1", CVAR_ARCHIVE);
 #else
 	cl_allowDownload = Cvar_Get("cl_allowDownload", "0", CVAR_ARCHIVE);
@@ -3534,6 +3534,8 @@ void CL_Init(void) {
 	Cvar_Get("name", WiiU_DefaultPlayerName(), CVAR_USERINFO | CVAR_ARCHIVE);
 #elif defined(__PS5__)
 	Cvar_Get("name", "PS5-Player", CVAR_USERINFO | CVAR_ARCHIVE);
+#elif defined(__PS4__)
+	Cvar_Get("name", "PS4-Player", CVAR_USERINFO | CVAR_ARCHIVE);
 #else
 	Cvar_Get("name", "PadPlayer", CVAR_USERINFO | CVAR_ARCHIVE);
 #endif
@@ -3560,14 +3562,14 @@ void CL_Init(void) {
 #ifdef USE_VOIP
 	cl_voipSend = Cvar_Get("cl_voipSend", "0", 0);
 	cl_voipSendTarget = Cvar_Get("cl_voipSendTarget", "spatial", 0);
-#ifdef __PS5__
+#if defined(__PS5__) || defined(__PS4__)
 	cl_voipGainDuringCapture = Cvar_Get("cl_voipGainDuringCapture", "0.18", CVAR_ARCHIVE);
 #else
 	cl_voipGainDuringCapture = Cvar_Get("cl_voipGainDuringCapture", "0.2", CVAR_ARCHIVE);
 #endif
 	cl_voipCaptureMult = Cvar_Get("cl_voipCaptureMult", "2.0", CVAR_ARCHIVE);
 	cl_voipUseVAD = Cvar_Get("cl_voipUseVAD", "0", CVAR_ARCHIVE);
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	cl_voipVADThreshold = Cvar_Get("cl_voipVADThreshold", "0.18", CVAR_ARCHIVE);
 #else
 	cl_voipVADThreshold = Cvar_Get("cl_voipVADThreshold", "0.25", CVAR_ARCHIVE);
