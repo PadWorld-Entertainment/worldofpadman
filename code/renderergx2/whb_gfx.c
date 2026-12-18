@@ -231,6 +231,9 @@ GfxProcCallbackAcquired(void *context)
       goto error;
    }
    GX2Invalidate(GX2_INVALIDATE_MODE_CPU, sDrcDepthBuffer.surface.image, sDrcDepthBuffer.surface.imageSize);
+   sGpuTimedOut = FALSE;
+   GX2SetTVEnable(TRUE);
+   GX2SetDRCEnable(TRUE);
    return 0;
 
 error:
@@ -511,9 +514,26 @@ WHBGfxClearColor(float r, float g, float b, float a)
 }
 
 void
+WHBGfxOnResume(void)
+{
+   if (sTvScanBuffer) {
+      GX2SetTVBuffer(sTvScanBuffer, sTvScanBufferSize, sTvRenderMode, sTvSurfaceFormat, GX2_BUFFERING_MODE_DOUBLE);
+   }
+   if (sDrcScanBuffer) {
+      GX2SetDRCBuffer(sDrcScanBuffer, sDrcScanBufferSize, sDrcRenderMode, sDrcSurfaceFormat, GX2_BUFFERING_MODE_DOUBLE);
+   }
+   GX2SetSwapInterval(1);
+   GX2SetTVEnable(TRUE);
+   GX2SetDRCEnable(TRUE);
+   GX2DrawDone();
+}
+
+void
 WHBGfxBeginRenderDRC()
 {
    GX2SetContextState(sDrcContextState);
+   GX2SetColorBuffer(&sDrcColourBuffer, GX2_RENDER_TARGET_0);
+   GX2SetDepthBuffer(&sDrcDepthBuffer);
    sDrawingTv = FALSE;
 }
 
@@ -527,6 +547,8 @@ void
 WHBGfxBeginRenderTV()
 {
    GX2SetContextState(sTvContextState);
+   GX2SetColorBuffer(&sTvColourBuffer, GX2_RENDER_TARGET_0);
+   GX2SetDepthBuffer(&sTvDepthBuffer);
    sDrawingTv = TRUE;
 }
 
