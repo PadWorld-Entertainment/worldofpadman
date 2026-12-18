@@ -728,6 +728,8 @@ void SV_Init(void) {
 	sv_privateClients = Cvar_Get("sv_privateClients", "0", CVAR_SERVERINFO);
 #ifdef __WIIU__
 	sv_hostname = Cvar_Get("sv_hostname", "Wii-U-Server", CVAR_SERVERINFO | CVAR_ARCHIVE);
+#elif defined(__PS5__)
+	sv_hostname = Cvar_Get("sv_hostname", "PS5-Server", CVAR_SERVERINFO | CVAR_ARCHIVE);
 #else
 	sv_hostname = Cvar_Get("sv_hostname", "noname", CVAR_SERVERINFO | CVAR_ARCHIVE);
 #endif
