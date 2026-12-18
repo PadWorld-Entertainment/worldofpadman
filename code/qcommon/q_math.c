@@ -719,15 +719,31 @@ qboolean BoundsIntersectPoint(const vec3_t mins, const vec3_t maxs, const vec3_t
 	return qtrue;
 }
 
+#ifdef __WIIU__
+static ID_INLINE float WiiU_Rsqrtf(float number) {
+	float half = 0.5f * number;
+	float y;
+	asm("frsqrte %0, %1" : "=f"(y) : "f"(number));
+	y = y * (1.5f - (half * y * y));
+	y = y * (1.5f - (half * y * y));
+	return y;
+}
+#endif
+
 vec_t VectorNormalize(vec3_t v) {
 	// NOTE: TTimo - Apple G4 altivec source uses double?
 	float length, ilength;
 
 	length = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
 
+#ifdef __WIIU__
+	if (length > 0.0f) {
+		ilength = WiiU_Rsqrtf(length);
+#else
 	if (length) {
 		/* writing it this way allows gcc to recognize that rsqrt can be used */
 		ilength = 1 / (float)sqrt(length);
+#endif
 		/* sqrt(length) = length * (1 / sqrt(length)) */
 		length *= ilength;
 		v[0] *= ilength;
@@ -743,9 +759,14 @@ vec_t VectorNormalize2(const vec3_t v, vec3_t out) {
 
 	length = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
 
+#ifdef __WIIU__
+	if (length > 0.0f) {
+		ilength = WiiU_Rsqrtf(length);
+#else
 	if (length) {
 		/* writing it this way allows gcc to recognize that rsqrt can be used */
 		ilength = 1 / (float)sqrt(length);
+#endif
 		/* sqrt(length) = length * (1 / sqrt(length)) */
 		length *= ilength;
 		out[0] = v[0] * ilength;

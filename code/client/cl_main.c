@@ -22,15 +22,22 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // cl_main.c  -- client main loop
 
 #include "client.h"
+#ifdef __WIIU__
+#include "../wiiu/wiiu_account.h"
+#endif
 #include <limits.h>
 
 #include "../sys/sys_local.h"
 #include "../sys/sys_loadlib.h"
 
 #ifdef USE_LOCAL_HEADERS
+#if !defined(__WIIU__) && !defined(__PS5__)
 #include "SDL.h"
+#endif
 #else
+#if !defined(__WIIU__) && !defined(__PS5__)
 #include <SDL.h>
+#endif
 #endif
 
 #ifdef USE_MUMBLE
@@ -158,7 +165,9 @@ static pingLookup_t cl_pingLookups[MAX_PINGREQUESTS];
 static int cl_pingLookupHead;
 static int cl_pingLookupCount;
 static qboolean cl_pingLookupRunning;
+#if !defined(__WIIU__) && !defined(__PS5__)
 static SDL_atomic_t cl_pingLookupDone;
+#endif
 
 static void CL_CheckPingLookups(void);
 
@@ -385,7 +394,16 @@ Record more audio from the hardware if required and encode it into Opus
  data for later transmission.
 ===============
 */
+#ifdef __PS5__
+extern int ps5_voipTailUntilMs;
+#endif
 static void CL_CaptureVoip(void) {
+#ifdef __PS5__
+	if (ps5_voipTailUntilMs && Sys_Milliseconds() >= ps5_voipTailUntilMs) {
+		ps5_voipTailUntilMs = 0;
+		Cvar_Set("cl_voipSend", "0");
+	}
+#endif
 	const float audioMult = cl_voipCaptureMult->value;
 	const qboolean useVad = (cl_voipUseVAD->integer != 0);
 	qboolean initialFrame = qfalse;
@@ -3451,7 +3469,11 @@ void CL_Init(void) {
 
 	cl_showMouseRate = Cvar_Get("cl_showmouserate", "0", 0);
 
+#if defined(__WIIU__) || defined(__PS5__)
+	cl_allowDownload = Cvar_Get("cl_allowDownload", "1", CVAR_ARCHIVE);
+#else
 	cl_allowDownload = Cvar_Get("cl_allowDownload", "0", CVAR_ARCHIVE);
+#endif
 
 	cl_conXOffset = Cvar_Get("cl_conXOffset", "0", 0);
 #ifdef __APPLE__
@@ -3508,7 +3530,13 @@ void CL_Init(void) {
 	cl_consoleKeys = Cvar_Get("cl_consoleKeys", "~ ` 0x7e 0x60", CVAR_ARCHIVE);
 
 	// userinfo
+#ifdef __WIIU__
+	Cvar_Get("name", WiiU_DefaultPlayerName(), CVAR_USERINFO | CVAR_ARCHIVE);
+#elif defined(__PS5__)
+	Cvar_Get("name", "PS5-Player", CVAR_USERINFO | CVAR_ARCHIVE);
+#else
 	Cvar_Get("name", "PadPlayer", CVAR_USERINFO | CVAR_ARCHIVE);
+#endif
 	cl_rate = Cvar_Get("rate", "25000", CVAR_USERINFO | CVAR_ARCHIVE);
 	// between 1 and sv_fps
 	Cvar_Get("snaps", "20", CVAR_USERINFO | CVAR_ARCHIVE);
@@ -3532,10 +3560,18 @@ void CL_Init(void) {
 #ifdef USE_VOIP
 	cl_voipSend = Cvar_Get("cl_voipSend", "0", 0);
 	cl_voipSendTarget = Cvar_Get("cl_voipSendTarget", "spatial", 0);
+#ifdef __PS5__
+	cl_voipGainDuringCapture = Cvar_Get("cl_voipGainDuringCapture", "0.18", CVAR_ARCHIVE);
+#else
 	cl_voipGainDuringCapture = Cvar_Get("cl_voipGainDuringCapture", "0.2", CVAR_ARCHIVE);
+#endif
 	cl_voipCaptureMult = Cvar_Get("cl_voipCaptureMult", "2.0", CVAR_ARCHIVE);
 	cl_voipUseVAD = Cvar_Get("cl_voipUseVAD", "0", CVAR_ARCHIVE);
+#if defined(__WIIU__) || defined(__PS5__)
+	cl_voipVADThreshold = Cvar_Get("cl_voipVADThreshold", "0.18", CVAR_ARCHIVE);
+#else
 	cl_voipVADThreshold = Cvar_Get("cl_voipVADThreshold", "0.25", CVAR_ARCHIVE);
+#endif
 	cl_voipShowMeter = Cvar_Get("cl_voipShowMeter", "1", CVAR_ARCHIVE);
 
 	cl_voip = Cvar_Get("cl_voip", "1", CVAR_ARCHIVE);
@@ -4255,10 +4291,25 @@ static void CL_SendPing(netadr_t to) {
 	NET_OutOfBandPrint(NS_CLIENT, to, "getinfo xxx");
 }
 
+#if defined(__WIIU__) || defined(__PS5__)
+static void CL_CheckPingLookups(void) {
+	while (cl_pingLookupCount > 0) {
+		pingLookup_t *lookup = &cl_pingLookups[cl_pingLookupHead];
+		cl_pingLookupHead = (cl_pingLookupHead + 1) % MAX_PINGREQUESTS;
+		cl_pingLookupCount--;
+		if (lookup->discard == qfalse) {
+			lookup->netFlags = Cvar_VariableIntegerValue("net_enabled");
+			Com_Memset(&lookup->address, 0, sizeof(lookup->address));
+			if (!NET_StringToAdr(lookup->server, &lookup->address, lookup->family)) lookup->error = 1;
+			if (lookup->address.type != NA_BAD) CL_SendPing(lookup->address);
+			else Sys_PrintResolveError(lookup->server, lookup->error);
+		}
+	}
+}
+#else
 static int CL_ResolvePing(void *data) {
 	pingLookup_t *lookup = data;
-
-	NET_ResolveAddress(lookup->server, &lookup->address, lookup->family, lookup->netFlags, &lookup->error);
+	if (!NET_StringToAdr(lookup->server, &lookup->address, lookup->family)) lookup->error = 1;
 	SDL_MemoryBarrierRelease();
 	SDL_AtomicSet(&cl_pingLookupDone, 1);
 	return 0;
@@ -4306,6 +4357,7 @@ static void CL_CheckPingLookups(void) {
 	SDL_DetachThread(thread);
 	cl_pingLookupRunning = qtrue;
 }
+#endif
 
 /*
 ==================
@@ -4355,6 +4407,9 @@ static void CL_Ping_f(void) {
 	lookup->family = family;
 	lookup->discard = qfalse;
 	cl_pingLookupCount++;
+#if defined(__WIIU__) || defined(__PS5__)
+	CL_CheckPingLookups();
+#endif
 }
 
 /*

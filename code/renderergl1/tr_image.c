@@ -21,6 +21,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 // tr_image.c
 #include "tr_local.h"
+#if defined(WIIU_GX2BE)
+extern void WiiU_Snd_SetPaused(qboolean paused);
+#endif
 
 static byte s_intensitytable[256];
 static unsigned char s_gammatable[256];
@@ -440,7 +443,11 @@ R_MipMap
 Operates in place, quartering the size of the texture
 ================
 */
+#if defined(WIIU_GX2BE)
+void R_MipMap(byte *in, int width, int height) {
+#else
 static void R_MipMap(byte *in, int width, int height) {
+#endif
 	int i, j;
 	byte *out;
 	int row;
@@ -594,6 +601,10 @@ Upload32
 
 ===============
 */
+#if defined(WIIU_GX2BE)
+static int s_gx2UploadTexnum = -1;
+static int s_gx2UploadWrap = GL_REPEAT;
+#endif
 static void Upload32(unsigned *data, int width, int height, qboolean mipmap, qboolean picmip, qboolean lightMap,
 					 qboolean allowCompression, int *pInternalFormat, int *pUploadWidth, int *pUploadHeight) {
 	int samples;
@@ -608,13 +619,18 @@ static void Upload32(unsigned *data, int width, int height, qboolean mipmap, qbo
 	GLenum type = GL_UNSIGNED_BYTE;
 	float rMax = 0, gMax = 0, bMax = 0;
 
-	//
-	// convert to exact power of 2 sizes
-	//
-	for (scaled_width = 1; scaled_width < width; scaled_width <<= 1)
-		;
-	for (scaled_height = 1; scaled_height < height; scaled_height <<= 1)
-		;
+#if defined(WIIU_GX2BE)
+	if (mipmap || picmip) {
+		for (scaled_width = 1; scaled_width < width; scaled_width <<= 1);
+		for (scaled_height = 1; scaled_height < height; scaled_height <<= 1);
+	} else {
+		scaled_width = width;
+		scaled_height = height;
+	}
+#else
+	for (scaled_width = 1; scaled_width < width; scaled_width <<= 1);
+	for (scaled_height = 1; scaled_height < height; scaled_height <<= 1);
+#endif
 	if (r_roundImagesDown->integer && scaled_width > width)
 		scaled_width >>= 1;
 	if (r_roundImagesDown->integer && scaled_height > height)
@@ -651,6 +667,9 @@ static void Upload32(unsigned *data, int width, int height, qboolean mipmap, qbo
 	// scale both axis down equally so we don't have to
 	// deal with a half mip resampling
 	//
+#if defined(WIIU_GX2BE)
+	if (!mipmap && !picmip && !lightMap && r_uiMaxSize && r_uiMaxSize->integer > 0) { while (scaled_width > r_uiMaxSize->integer || scaled_height > r_uiMaxSize->integer) { scaled_width >>= 1; scaled_height >>= 1; } if (scaled_width < 1) scaled_width = 1; if (scaled_height < 1) scaled_height = 1; }
+#endif
 	while (scaled_width > glConfig.maxTextureSize || scaled_height > glConfig.maxTextureSize) {
 		scaled_width >>= 1;
 		scaled_height >>= 1;
@@ -790,9 +809,11 @@ static void Upload32(unsigned *data, int width, int height, qboolean mipmap, qbo
 		formatBuffer = ri.Hunk_AllocateTempMemory(sizeof(unsigned) * scaled_width * scaled_height);
 	}
 
-	// copy or resample data as appropriate for first MIP level
 	if ((scaled_width == width) && (scaled_height == height)) {
-		if (!mipmap) {
+		if (mipmap == qfalse) {
+#if defined(WIIU_GX2BE)
+			GX2BE_Upload32(data, scaled_width, scaled_height, (int)internalFormat, s_gx2UploadTexnum, s_gx2UploadWrap, qfalse, qtrue);
+#else
 			if (formatBuffer) {
 				R_ConvertTextureFormat((byte *)data, scaled_width, scaled_height, format, type, (byte *)formatBuffer);
 				qglTexImage2D(GL_TEXTURE_2D, 0, internalFormat, scaled_width, scaled_height, 0, format, type,
@@ -801,6 +822,7 @@ static void Upload32(unsigned *data, int width, int height, qboolean mipmap, qbo
 				qglTexImage2D(GL_TEXTURE_2D, 0, internalFormat, scaled_width, scaled_height, 0, GL_RGBA,
 							  GL_UNSIGNED_BYTE, data);
 			}
+#endif
 			*pUploadWidth = scaled_width;
 			*pUploadHeight = scaled_height;
 			*pInternalFormat = internalFormat;
@@ -830,6 +852,9 @@ static void Upload32(unsigned *data, int width, int height, qboolean mipmap, qbo
 	*pUploadHeight = scaled_height;
 	*pInternalFormat = internalFormat;
 
+#if defined(WIIU_GX2BE)
+	GX2BE_Upload32(scaledBuffer, scaled_width, scaled_height, (int)internalFormat, s_gx2UploadTexnum, s_gx2UploadWrap, mipmap, qtrue);
+#else
 	if (formatBuffer) {
 		R_ConvertTextureFormat((byte *)scaledBuffer, scaled_width, scaled_height, format, type, (byte *)formatBuffer);
 		qglTexImage2D(GL_TEXTURE_2D, 0, internalFormat, scaled_width, scaled_height, 0, format, type, formatBuffer);
@@ -867,7 +892,9 @@ static void Upload32(unsigned *data, int width, int height, qboolean mipmap, qbo
 			}
 		}
 	}
+#endif
 done:
+#ifndef WIIU_GX2BE
 
 	if (mipmap) {
 		if (glConfig.textureFilterAnisotropic)
@@ -886,6 +913,7 @@ done:
 
 	GL_CheckErrors();
 
+#endif
 	if (formatBuffer != 0)
 		ri.Hunk_FreeTempMemory(formatBuffer);
 	if (scaledBuffer != 0)
@@ -920,7 +948,11 @@ image_t *R_CreateImage(const char *name, byte *pic, int width, int height, imgTy
 	}
 
 	image = tr.images[tr.numImages] = ri.Hunk_Alloc(sizeof(image_t), h_low);
+#if defined(WIIU_GX2BE)
+	GX2BE_CreateTexnum(&image->texnum);
+#else
 	qglGenTextures(1, &image->texnum);
+#endif
 	tr.numImages++;
 
 	image->type = type;
@@ -946,17 +978,23 @@ image_t *R_CreateImage(const char *name, byte *pic, int width, int height, imgTy
 		GL_SelectTexture(image->TMU);
 	}
 
+#if defined(WIIU_GX2BE)
+	s_gx2UploadTexnum = (int)image->texnum;
+	s_gx2UploadWrap = glWrapClampMode;
+#endif
 	GL_Bind(image);
 
 	Upload32((unsigned *)pic, image->width, image->height, image->flags & IMGFLAG_MIPMAP, image->flags & IMGFLAG_PICMIP,
 			 isLightmap, !(image->flags & IMGFLAG_NO_COMPRESSION), &image->internalFormat, &image->uploadWidth,
 			 &image->uploadHeight);
 
+#ifndef WIIU_GX2BE
 	qglTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, glWrapClampMode);
 	qglTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, glWrapClampMode);
 
 	glState.currenttextures[glState.currenttmu] = 0;
 	qglBindTexture(GL_TEXTURE_2D, 0);
+#endif
 
 	if (image->TMU == 1) {
 		GL_SelectTexture(0);
@@ -1064,6 +1102,162 @@ Finds or loads the given image.
 Returns NULL if it fails, not a default image.
 ==============
 */
+#ifdef __WIIU__
+#include <zlib.h>
+typedef struct wiiu_pic_cache_s { char name[MAX_QPATH]; int width, height, fmt; uint16_t *p16; struct wiiu_pic_cache_s *next, *fifoPrev, *fifoNext; } wiiu_pic_cache_t;
+#define WIIU_PIC_CACHE_HASH 256
+#define WIIU_PIC_RAM_LIMIT (64 * 1024 * 1024)
+static wiiu_pic_cache_t *s_picCache[WIIU_PIC_CACHE_HASH], *s_picFifoHead = NULL, *s_picFifoTail = NULL;
+static size_t s_picCacheBytes = 0;
+
+static unsigned int WiiU_PicHash(const char *n) {
+	unsigned int h = 5381;
+	while (*n) { char c = *n++; if (c >= 'A' && c <= 'Z') c += 32; h = ((h << 5) + h) ^ (unsigned char)c; }
+	return h & (WIIU_PIC_CACHE_HASH - 1);
+}
+static void WiiU_PicFifoTouch(wiiu_pic_cache_t *e) {
+	if (e == s_picFifoTail) return;
+	if (e->fifoPrev) e->fifoPrev->fifoNext = e->fifoNext; else s_picFifoHead = e->fifoNext;
+	if (e->fifoNext) e->fifoNext->fifoPrev = e->fifoPrev;
+	e->fifoPrev = s_picFifoTail; e->fifoNext = NULL;
+	if (s_picFifoTail) s_picFifoTail->fifoNext = e; else s_picFifoHead = e;
+	s_picFifoTail = e;
+}
+static void WiiU_PicEvictOldest(void) {
+	wiiu_pic_cache_t *v = s_picFifoHead, **pp; size_t sz;
+	if (!v) return;
+	s_picFifoHead = v->fifoNext;
+	if (s_picFifoHead) s_picFifoHead->fifoPrev = NULL; else s_picFifoTail = NULL;
+	for (pp = &s_picCache[WiiU_PicHash(v->name)]; *pp; pp = &(*pp)->next) if (*pp == v) { *pp = v->next; break; }
+	sz = (size_t)v->width * (size_t)v->height * 2;
+	s_picCacheBytes = (s_picCacheBytes >= sz) ? (s_picCacheBytes - sz) : 0;
+	free(v->p16); free(v);
+}
+static byte *WiiU_PicLookup(const char *n, int *w, int *h) {
+	unsigned int i = WiiU_PicHash(n); wiiu_pic_cache_t *e;
+	for (e = s_picCache[i]; e; e = e->next) if (!Q_stricmp(e->name, n)) {
+		size_t px = (size_t)e->width * e->height, k; byte *cp = ri.Malloc((int)(px * 4));
+		if (!cp) return NULL;
+		WiiU_PicFifoTouch(e);
+		if (e->fmt == 1) for (k = 0; k < px; k++) { uint16_t v = e->p16[k]; cp[k*4]=((v>>11)&31)*255/31; cp[k*4+1]=((v>>5)&63)*255/63; cp[k*4+2]=(v&31)*255/31; cp[k*4+3]=255; }
+		else for (k = 0; k < px; k++) { uint16_t v = e->p16[k]; cp[k*4]=((v>>12)&15)*17; cp[k*4+1]=((v>>8)&15)*17; cp[k*4+2]=((v>>4)&15)*17; cp[k*4+3]=(v&15)*17; }
+		*w = e->width; *h = e->height; return cp;
+	}
+	return NULL;
+}
+static void WiiU_PicStore(const char *n, byte **pic, int *w, int *h, imgFlags_t flags) {
+	int cw = *w, ch = *h, hasA = 0; byte *src = *pic; size_t px, sz, k; unsigned int i; wiiu_pic_cache_t *e;
+	(void)flags;
+	if (!src || cw <= 0 || ch <= 0) return;
+	int maxDim = (!Q_stricmpn(n, "menu/", 5)) ? 1024 : (!Q_stricmpn(n, "env/", 4) ? 512 : 256);
+	while (cw > maxDim || ch > maxDim) {
+		int nw = cw >> 1, nh = ch >> 1, x, y; byte *dst = (nw > 0 && nh > 0) ? ri.Malloc(nw * nh * 4) : NULL;
+		if (!dst) break;
+		for (y = 0; y < nh; y++) {
+			const byte *r0 = src + (y * 2) * cw * 4, *r1 = r0 + cw * 4; byte *out = dst + y * nw * 4;
+			for (x = 0; x < nw; x++) { int c; for (c = 0; c < 4; c++) out[x*4+c] = (byte)(((int)r0[x*8+c]+r0[x*8+4+c]+r1[x*8+c]+r1[x*8+4+c])>>2); }
+		}
+		ri.Free(src); src = dst; cw = nw; ch = nh;
+	}
+	*pic = src; *w = cw; *h = ch;
+	if (!Q_stricmpn(n, "menu/bg/", 8)) return;
+	px = (size_t)cw * ch; sz = px * 2;
+	if (sz > WIIU_PIC_RAM_LIMIT) return;
+	i = WiiU_PicHash(n);
+	for (e = s_picCache[i]; e; e = e->next) if (!Q_stricmp(e->name, n)) { WiiU_PicFifoTouch(e); return; }
+	while (s_picCacheBytes + sz > WIIU_PIC_RAM_LIMIT && s_picFifoHead) WiiU_PicEvictOldest();
+	if (s_picCacheBytes + sz > WIIU_PIC_RAM_LIMIT) return;
+	for (k = 0; k < px; k++) if (src[k*4+3] != 255) { hasA = 1; break; }
+	e = malloc(sizeof(*e)); if (!e) return; e->p16 = malloc(sz); if (!e->p16) { free(e); return; }
+	if (!hasA) for (k = 0; k < px; k++) e->p16[k] = (uint16_t)(((src[k*4]>>3)<<11)|((src[k*4+1]>>2)<<5)|(src[k*4+2]>>3));
+	else for (k = 0; k < px; k++) e->p16[k] = (uint16_t)(((src[k*4]>>4)<<12)|((src[k*4+1]>>4)<<8)|((src[k*4+2]>>4)<<4)|(src[k*4+3]>>4));
+	Q_strncpyz(e->name, n, MAX_QPATH); e->width = cw; e->height = ch; e->fmt = hasA ? 2 : 1;
+	e->next = s_picCache[i]; s_picCache[i] = e; e->fifoPrev = s_picFifoTail; e->fifoNext = NULL;
+	if (s_picFifoTail) s_picFifoTail->fifoNext = e; else s_picFifoHead = e;
+	s_picFifoTail = e; s_picCacheBytes += sz;
+}
+#define WIIU_SD_MAGIC 0x57504332u
+#define WIIU_SD_LIMIT (512L * 1024L * 1024L)
+typedef struct wiiu_sd_idx_s { char name[MAX_QPATH]; int width, height, fmt, compSz; long dataOffset; struct wiiu_sd_idx_s *next; } wiiu_sd_idx_t;
+static wiiu_sd_idx_t *s_sdIdx[WIIU_PIC_CACHE_HASH];
+static FILE *s_sdFile = NULL;
+static int s_sdAtEnd = 1;
+static char s_sdGameDir[MAX_QPATH];
+
+static void WiiU_SdPackInit(void) {
+	extern void WHBLogPrintf(const char *fmt, ...);
+	char game[MAX_QPATH], path[256]; int hdr[2], cnt = 0;
+	ri.Cvar_VariableStringBuffer("fs_game", game, sizeof(game));
+	if (!game[0]) Q_strncpyz(game, "wop", sizeof(game));
+	if (s_sdFile && !Q_stricmp(s_sdGameDir, game)) return;
+	if (s_sdFile) { int b; fclose(s_sdFile); s_sdFile = NULL; for (b = 0; b < WIIU_PIC_CACHE_HASH; b++) { wiiu_sd_idx_t *e = s_sdIdx[b]; while (e) { wiiu_sd_idx_t *nx = e->next; free(e); e = nx; } s_sdIdx[b] = NULL; } }
+	Q_strncpyz(s_sdGameDir, game, sizeof(s_sdGameDir));
+	Com_sprintf(path, sizeof(path), "fs:/vol/external01/wop/%s/texcache.bin", game);
+	s_sdFile = fopen(path, "r+b");
+	if (!s_sdFile || fread(hdr, sizeof(int), 2, s_sdFile) != 2 || (unsigned int)hdr[0] != WIIU_SD_MAGIC || hdr[1] != 2) {
+		if (s_sdFile) fclose(s_sdFile);
+		s_sdFile = fopen(path, "w+b");
+		if (!s_sdFile) { WHBLogPrintf("[SD-CACHE] FAILED to open %s", path); return; }
+		hdr[0] = (int)WIIU_SD_MAGIC; hdr[1] = 2;
+		fwrite(hdr, sizeof(int), 2, s_sdFile); fflush(s_sdFile);
+		WHBLogPrintf("[SD-CACHE] created %s (WPC2)", path); return;
+	}
+	for (;;) {
+		char nm[MAX_QPATH]; int meta[4]; size_t rawSz, diskSz; long pos; wiiu_sd_idx_t *e; unsigned int h;
+		if (fread(nm, 1, MAX_QPATH, s_sdFile) != MAX_QPATH || fread(meta, sizeof(int), 4, s_sdFile) != 4) break;
+		if (meta[0] <= 0 || meta[1] <= 0 || meta[0] > 2048 || meta[1] > 2048 || (meta[2] != 1 && meta[2] != 2) || meta[3] < 0) break;
+		rawSz = (size_t)meta[0] * (size_t)meta[1] * 2; diskSz = (meta[3] > 0) ? (size_t)meta[3] : rawSz; pos = ftell(s_sdFile);
+		if (fseek(s_sdFile, (long)diskSz, SEEK_CUR) != 0) break;
+		e = (wiiu_sd_idx_t *)malloc(sizeof(*e)); if (!e) break;
+		nm[MAX_QPATH - 1] = 0; Q_strncpyz(e->name, nm, MAX_QPATH);
+		e->width = meta[0]; e->height = meta[1]; e->fmt = meta[2]; e->compSz = meta[3]; e->dataOffset = pos;
+		h = WiiU_PicHash(nm); e->next = s_sdIdx[h]; s_sdIdx[h] = e; cnt++;
+	}
+	s_sdAtEnd = 0; WHBLogPrintf("[SD-CACHE] loaded %s (%d entries, WPC2)", path, cnt);
+}
+static byte *WiiU_SdPackLoad(const char *n, int *w, int *h) {
+	unsigned int i; wiiu_sd_idx_t *e; size_t px, rawSz, k; uint16_t *p16; byte *rgba;
+	WiiU_SdPackInit(); if (!s_sdFile) return NULL;
+	i = WiiU_PicHash(n);
+	for (e = s_sdIdx[i]; e; e = e->next) if (!Q_stricmp(e->name, n)) {
+		px = (size_t)e->width * (size_t)e->height; rawSz = px * 2;
+		p16 = (uint16_t *)malloc(rawSz); rgba = ri.Malloc((int)(px * 4));
+		if (!p16 || !rgba) { if (p16) free(p16); if (rgba) ri.Free(rgba); return NULL; }
+		s_sdAtEnd = 0; fseek(s_sdFile, e->dataOffset, SEEK_SET);
+		if (e->compSz > 0) {
+			Bytef *zb = (Bytef *)malloc((size_t)e->compSz); uLongf dl = (uLongf)rawSz;
+			if (!zb || fread(zb, 1, (size_t)e->compSz, s_sdFile) != (size_t)e->compSz || uncompress((Bytef *)p16, &dl, zb, (uLong)e->compSz) != Z_OK || dl != (uLongf)rawSz) { if (zb) free(zb); free(p16); ri.Free(rgba); return NULL; }
+			free(zb);
+		} else if (fread(p16, 1, rawSz, s_sdFile) != rawSz) { free(p16); ri.Free(rgba); return NULL; }
+		if (e->fmt == 1) for (k = 0; k < px; k++) { uint16_t v = p16[k]; rgba[k*4]=((v>>11)&31)*255/31; rgba[k*4+1]=((v>>5)&63)*255/63; rgba[k*4+2]=(v&31)*255/31; rgba[k*4+3]=255; }
+		else for (k = 0; k < px; k++) { uint16_t v = p16[k]; rgba[k*4]=((v>>12)&15)*17; rgba[k*4+1]=((v>>8)&15)*17; rgba[k*4+2]=((v>>4)&15)*17; rgba[k*4+3]=(v&15)*17; }
+		free(p16); *w = e->width; *h = e->height; return rgba;
+	}
+	return NULL;
+}
+static void WiiU_SdPackAppend(const char *n, const byte *rgba, int w, int h) {
+	unsigned int i; wiiu_sd_idx_t *e; size_t px, rawSz, k, outSz; uint16_t *p16; int hasA = 0, meta[4]; char nm[MAX_QPATH]; long pos; Bytef *zb; uLongf zl; const void *op;
+	WiiU_SdPackInit(); if (!s_sdFile || !rgba || w <= 0 || h <= 0) return;
+	i = WiiU_PicHash(n);
+	for (e = s_sdIdx[i]; e; e = e->next) if (!Q_stricmp(e->name, n)) return;
+	px = (size_t)w * (size_t)h; rawSz = px * 2;
+	for (k = 0; k < px; k++) if (rgba[k*4+3] != 255) { hasA = 1; break; }
+	p16 = (uint16_t *)malloc(rawSz); if (!p16) return;
+	if (!hasA) for (k = 0; k < px; k++) p16[k] = (uint16_t)(((rgba[k*4]>>3)<<11)|((rgba[k*4+1]>>2)<<5)|(rgba[k*4+2]>>3));
+	else for (k = 0; k < px; k++) p16[k] = (uint16_t)(((rgba[k*4]>>4)<<12)|((rgba[k*4+1]>>4)<<8)|((rgba[k*4+2]>>4)<<4)|(rgba[k*4+3]>>4));
+	if (!s_sdAtEnd) { fseek(s_sdFile, 0, SEEK_END); s_sdAtEnd = 1; }
+	if (ftell(s_sdFile) > WIIU_SD_LIMIT) { free(p16); return; }
+	zl = compressBound((uLong)rawSz); zb = (Bytef *)malloc((size_t)zl);
+	if (zb && compress2(zb, &zl, (const Bytef *)p16, (uLong)rawSz, 1) == Z_OK && (size_t)zl < rawSz) { op = zb; outSz = (size_t)zl; meta[3] = (int)zl; }
+	else { op = p16; outSz = rawSz; meta[3] = 0; }
+	memset(nm, 0, sizeof(nm)); Q_strncpyz(nm, n, MAX_QPATH); meta[0] = w; meta[1] = h; meta[2] = hasA ? 2 : 1;
+	fwrite(nm, 1, MAX_QPATH, s_sdFile); fwrite(meta, sizeof(int), 4, s_sdFile); pos = ftell(s_sdFile); fwrite(op, 1, outSz, s_sdFile); fflush(s_sdFile);
+	if (zb) free(zb); free(p16);
+	e = (wiiu_sd_idx_t *)malloc(sizeof(*e));
+	if (e) { Q_strncpyz(e->name, nm, MAX_QPATH); e->width = w; e->height = h; e->fmt = meta[2]; e->compSz = meta[3]; e->dataOffset = pos; e->next = s_sdIdx[i]; s_sdIdx[i] = e; }
+}
+#endif
+
 image_t *R_FindImageFile(const char *name, imgType_t type, imgFlags_t flags) {
 	image_t *image;
 	int width, height;
@@ -1092,14 +1286,45 @@ image_t *R_FindImageFile(const char *name, imgType_t type, imgFlags_t flags) {
 		}
 	}
 
-	//
-	// load the pic from disk
-	//
+#if defined(WIIU_GX2BE)
+	{
+		const char *bgName = (*name == '/') ? (name + 1) : name;
+		if (Q_stricmpn(bgName, "menu/bg/", 8) == 0 && Q_stricmpn(bgName, "menu/bg/main", 12) != 0) {
+			if (tr.numImages == MAX_DRAWIMAGES) ri.Error(ERR_DROP, "R_FindImageFile: MAX_DRAWIMAGES hit");
+			image = tr.images[tr.numImages] = ri.Hunk_Alloc(sizeof(image_t), h_low);
+			tr.numImages++;
+			image->texnum = 0; image->type = type; image->flags = flags;
+			strcpy(image->imgName, name);
+			image->next = hashTable[hash]; hashTable[hash] = image;
+			return image;
+		}
+	}
+#endif
+	#if defined(WIIU_GX2BE)
+	WiiU_Snd_SetPaused(qtrue);
+#endif
+#ifdef __WIIU__
+	pic = WiiU_PicLookup(name, &width, &height);
+	if (!pic) {
+		pic = WiiU_SdPackLoad(name, &width, &height);
+		if (pic) WiiU_PicStore(name, &pic, &width, &height, flags);
+	}
+	if (!pic) {
+		R_LoadImage(name, &pic, &width, &height);
+		if (pic) {
+			WiiU_PicStore(name, &pic, &width, &height, flags);
+			WiiU_SdPackAppend(name, pic, width, height);
+		}
+	}
+#else
 	R_LoadImage(name, &pic, &width, &height);
+#endif
+	#if defined(WIIU_GX2BE)
+	WiiU_Snd_SetPaused(qfalse);
+#endif
 	if (pic == NULL) {
 		return NULL;
 	}
-
 	image = R_CreateImage(name, pic, width, height, type, flags, 0);
 	ri.Free(pic);
 	return image;
@@ -1382,16 +1607,63 @@ void R_InitImages(void) {
 R_DeleteTextures
 ===============
 */
+#if defined(WIIU_GX2BE)
+extern void WiiU_Snd_SetPaused(qboolean paused);
+#endif
+#if defined(WIIU_GX2BE)
+void R_RealizeLazyImage(image_t *image) {
+	int width, height, glWrapClampMode;
+	byte *pic;
+	if (image == NULL || image->texnum != 0) return;
+	#if defined(WIIU_GX2BE)
+	WiiU_Snd_SetPaused(qtrue);
+#endif
+	R_LoadImage(image->imgName, &pic, &width, &height);
+	#if defined(WIIU_GX2BE)
+	WiiU_Snd_SetPaused(qfalse);
+#endif
+	if (pic == NULL) {
+		image->texnum = tr.defaultImage->texnum;
+		image->width = image->uploadWidth = tr.defaultImage->width;
+		image->height = image->uploadHeight = tr.defaultImage->height;
+		image->internalFormat = tr.defaultImage->internalFormat;
+		return;
+	}
+#if defined(WIIU_GX2BE)
+	GX2BE_CreateTexnum(&image->texnum);
+#else
+	qglGenTextures(1, &image->texnum);
+#endif
+	image->width = width; image->height = height;
+	glWrapClampMode = (image->flags & IMGFLAG_CLAMPTOEDGE) ? (glConfig.haveClampToEdge ? GL_CLAMP_TO_EDGE : GL_CLAMP) : GL_REPEAT;
+#if defined(WIIU_GX2BE)
+	s_gx2UploadTexnum = (int)image->texnum;
+	s_gx2UploadWrap = glWrapClampMode;
+#endif
+	Upload32((unsigned *)pic, image->width, image->height, image->flags & IMGFLAG_MIPMAP, image->flags & IMGFLAG_PICMIP, qfalse, (image->flags & IMGFLAG_NO_COMPRESSION) == 0, &image->internalFormat, &image->uploadWidth, &image->uploadHeight);
+	ri.Free(pic);
+}
+
+#endif
 void R_DeleteTextures(void) {
 	int i;
 
 	for (i = 0; i < tr.numImages; i++) {
+#if defined(WIIU_GX2BE)
+		GX2BE_DeleteTexnum((int)tr.images[i]->texnum);
+#else
 		qglDeleteTextures(1, &tr.images[i]->texnum);
+#endif
 	}
 	Com_Memset(tr.images, 0, sizeof(tr.images));
 
 	tr.numImages = 0;
 
+#if defined(WIIU_GX2BE)
+	GX2BE_DeleteAllTexnums();
+	Com_Memset(glState.currenttextures, 0, sizeof(glState.currenttextures));
+	gx2beState.boundtex[0] = -1; gx2beState.boundtex[1] = -1;
+#else
 	Com_Memset(glState.currenttextures, 0, sizeof(glState.currenttextures));
 	if (qglActiveTextureARB) {
 		GL_SelectTexture(1);
@@ -1401,6 +1673,7 @@ void R_DeleteTextures(void) {
 	} else {
 		qglBindTexture(GL_TEXTURE_2D, 0);
 	}
+#endif
 }
 
 /*

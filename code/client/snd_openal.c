@@ -1698,8 +1698,13 @@ static void S_AL_StreamDie(int stream) {
 
 //===========================================================================
 
+#ifdef __WIIU__
+#define NUM_MUSIC_BUFFERS 16
+#define MUSIC_BUFFER_SIZE 16384
+#else
 #define NUM_MUSIC_BUFFERS 4
 #define MUSIC_BUFFER_SIZE 4096
+#endif
 
 static qboolean musicPlaying = qfalse;
 static srcHandle_t musicSourceHandle = -1;
@@ -2129,6 +2134,131 @@ static void S_AL_SoundList(void) {
 }
 
 #ifdef USE_VOIP
+#ifdef __WIIU__
+#include <malloc.h>
+#include <mic/mic.h>
+#include <coreinit/cache.h>
+static MICHandle s_wiiuMic = -1;
+static MICWorkMemory s_wiiuMicMem;
+static qboolean s_wiiuMicOpen = qfalse;
+static int s_wiiuMicReadPos = 0;
+
+static void WiiU_MicInit(void) {
+	MICError err = MIC_ERROR_OK;
+	if (s_wiiuMic >= 0) return;
+	s_wiiuMicMem.sampleMaxCount = 0x4000;
+	s_wiiuMicMem.sampleBuffer = memalign(0x40, s_wiiuMicMem.sampleMaxCount * 2);
+	if (!s_wiiuMicMem.sampleBuffer) return;
+	s_wiiuMic = MICInit(MIC_INSTANCE_0, 0, &s_wiiuMicMem, &err);
+	if (s_wiiuMic < 0 || err != MIC_ERROR_OK) {
+		free(s_wiiuMicMem.sampleBuffer);
+		s_wiiuMicMem.sampleBuffer = NULL;
+		s_wiiuMic = -1;
+	}
+}
+
+static void WiiU_MicShutdown(void) {
+	if (s_wiiuMic >= 0) {
+		if (s_wiiuMicOpen) { MICClose(s_wiiuMic); s_wiiuMicOpen = qfalse; }
+		MICUninit(s_wiiuMic);
+		s_wiiuMic = -1;
+	}
+	if (s_wiiuMicMem.sampleBuffer) {
+		free(s_wiiuMicMem.sampleBuffer);
+		s_wiiuMicMem.sampleBuffer = NULL;
+	}
+}
+
+static void S_AL_StartCapture(void) {
+	WiiU_MicInit();
+	if (s_wiiuMic >= 0 && !s_wiiuMicOpen && MICOpen(s_wiiuMic) == MIC_ERROR_OK) {
+		MICStatus st;
+		s_wiiuMicOpen = qtrue;
+		memset(&st, 0, sizeof(st));
+		s_wiiuMicReadPos = (MICGetStatus(s_wiiuMic, &st) == MIC_ERROR_OK) ? (st.bufferPos % (int)s_wiiuMicMem.sampleMaxCount) : 0;
+	}
+}
+
+static int S_AL_AvailableCaptureSamples(void) {
+	MICStatus st;
+	if (s_wiiuMic < 0 || !s_wiiuMicOpen) return 0;
+	memset(&st, 0, sizeof(st));
+	if (MICGetStatus(s_wiiuMic, &st) != MIC_ERROR_OK) return 0;
+	/* Reserve 2 extra source samples so 2:3 interpolation never runs dry */
+	if (st.availableData <= 2) return 0;
+	return ((st.availableData - 2) * 3) / 2;
+}
+
+static float s_wiiuMicHpPrevIn = 0.0f;
+static float s_wiiuMicHpPrevOut = 0.0f;
+static float s_wiiuMicLpPrevOut = 0.0f;
+static float s_wiiuMicSlewPrev = 0.0f;
+
+static int16_t WiiU_MicFilterAndBoost(int raw) {
+	/* ~280 Hz high-pass + slew-rate clamp to soften sharp keyboard clicks + ~5 kHz low-pass */
+	float x = (float)raw;
+	float delta = x - s_wiiuMicSlewPrev;
+	float hp, lp;
+	int v;
+	if (delta > 2200.0f) x = s_wiiuMicSlewPrev + 2200.0f;
+	else if (delta < -2200.0f) x = s_wiiuMicSlewPrev - 2200.0f;
+	s_wiiuMicSlewPrev = x;
+	hp = 0.945f * (s_wiiuMicHpPrevOut + x - s_wiiuMicHpPrevIn);
+	lp = s_wiiuMicLpPrevOut + 0.48f * (hp - s_wiiuMicLpPrevOut);
+	s_wiiuMicHpPrevIn = x;
+	s_wiiuMicHpPrevOut = hp;
+	s_wiiuMicLpPrevOut = lp;
+	v = (int)(lp * 14.0f);
+	if (v > 12000) v = 12000 + ((v - 12000) >> 3);
+	else if (v < -12000) v = -12000 + ((v + 12000) >> 3);
+	if (v > 15500) v = 15500;
+	else if (v < -15500) v = -15500;
+	return (int16_t)v;
+}
+
+static int s_wiiuMicPhaseNum = 0;
+static int16_t s_wiiuMicPrevSample = 0;
+static int16_t s_wiiuMicCurSample = 0;
+
+static void S_AL_Capture(int samples, byte *data) {
+	MICStatus st;
+	int maxS = (int)s_wiiuMicMem.sampleMaxCount;
+	const int16_t *src = (const int16_t *)s_wiiuMicMem.sampleBuffer;
+	int16_t *dst = (int16_t *)data;
+	int avail = 0, consumed = 0, i;
+	if (s_wiiuMic < 0 || !s_wiiuMicOpen || !src || samples <= 0) return;
+	memset(&st, 0, sizeof(st));
+	if (MICGetStatus(s_wiiuMic, &st) == MIC_ERROR_OK) avail = st.availableData;
+	DCInvalidateRange(s_wiiuMicMem.sampleBuffer, s_wiiuMicMem.sampleMaxCount * 2);
+	for (i = 0; i < samples; i++) {
+		s_wiiuMicPhaseNum += 2;
+		while (s_wiiuMicPhaseNum >= 3) {
+			s_wiiuMicPhaseNum -= 3;
+			s_wiiuMicPrevSample = s_wiiuMicCurSample;
+			if (consumed < avail) {
+				s_wiiuMicCurSample = WiiU_MicFilterAndBoost((int)src[s_wiiuMicReadPos]);
+				s_wiiuMicReadPos = (s_wiiuMicReadPos + 1) % maxS;
+				consumed++;
+			}
+		}
+		if (s_wiiuMicPhaseNum == 0) {
+			dst[i] = s_wiiuMicCurSample;
+		} else if (s_wiiuMicPhaseNum == 1) {
+			dst[i] = (int16_t)((2 * (int)s_wiiuMicPrevSample + (int)s_wiiuMicCurSample) / 3);
+		} else {
+			dst[i] = (int16_t)(((int)s_wiiuMicPrevSample + 2 * (int)s_wiiuMicCurSample) / 3);
+		}
+	}
+	if (consumed > 0) MICSetDataConsumed(s_wiiuMic, consumed);
+}
+
+static void S_AL_StopCapture(void) {
+	if (s_wiiuMic >= 0 && s_wiiuMicOpen) {
+		MICClose(s_wiiuMic);
+		s_wiiuMicOpen = qfalse;
+	}
+}
+#else
 static void S_AL_StartCapture(void) {
 	if (alCaptureDevice != NULL)
 		qalcCaptureStart(alCaptureDevice);
@@ -2153,6 +2283,7 @@ static void S_AL_StopCapture(void) {
 	if (alCaptureDevice != NULL)
 		qalcCaptureStop(alCaptureDevice);
 }
+#endif
 
 static void S_AL_MasterGain(float gain) {
 	qalListenerf(AL_GAIN, gain);
@@ -2206,12 +2337,16 @@ static void S_AL_Shutdown(void) {
 	qalcCloseDevice(alDevice);
 
 #ifdef USE_VOIP
+	#ifdef __WIIU__
+	WiiU_MicShutdown();
+#else
 	if (alCaptureDevice != NULL) {
 		qalcCaptureStop(alCaptureDevice);
 		qalcCaptureCloseDevice(alCaptureDevice);
 		alCaptureDevice = NULL;
 		Com_Printf("OpenAL capture device closed.\n");
 	}
+#endif
 #endif
 
 	for (i = 0; i < MAX_RAW_STREAMS; i++) {
@@ -2375,6 +2510,11 @@ qboolean S_AL_Init(soundInterface_t *si) {
 	}
 #endif
 	else {
+#ifdef __WIIU__
+		capture_ext = qtrue;
+		s_alAvailableInputDevices = Cvar_Get("s_alAvailableInputDevices", "Wii U GamePad Mic\n", CVAR_ROM | CVAR_NORESTART);
+		Com_Printf("Wii U GamePad microphone capture enabled.\n");
+#else
 #ifdef __APPLE__
 		// !!! FIXME: Apple has a 1.1-compliant OpenAL, which includes
 		// !!! FIXME:  capture support, but they don't list it in the
@@ -2423,6 +2563,7 @@ qboolean S_AL_Init(soundInterface_t *si) {
 			}
 			Com_Printf("OpenAL capture device %s.\n", (alCaptureDevice == NULL) ? "failed to open" : "opened");
 		}
+#endif
 	}
 #endif
 
