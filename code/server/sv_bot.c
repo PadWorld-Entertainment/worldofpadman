@@ -524,7 +524,7 @@ void SV_BotInitCvars(void) {
 	Cvar_Get("bot_nochat", "0", 0);						// disable chats
 	Cvar_Get("bot_pause", "0", CVAR_CHEAT);				// pause the bots thinking
 	Cvar_Get("bot_challenge", "0", 0);					// challenging bot
-#if defined(__WIIU__) || defined(__PS5__)
+#if defined(__WIIU__) || defined(__PS5__) || defined(__PS4__)
 	Cvar_Get("bot_minplayers", "5", 0);					// minimum players in a team or the game
 #else
 	Cvar_Get("bot_minplayers", "0", 0);					// minimum players in a team or the game
